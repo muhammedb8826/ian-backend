@@ -55,8 +55,17 @@ export class ProformaInvoiceItem {
   @Column('float', { default: 0 })
   quantity: number;
 
+  /** Quoted / negotiated unit price (may override the price list). */
   @Column('float', { default: 0 })
   unitPrice: number;
+
+  /** Snapshot of catalog/list unit price when the line was priced. */
+  @Column('float', { default: 0 })
+  listUnitPrice: number;
+
+  /** True when unitPrice differs from the catalog list price. */
+  @Column({ default: false })
+  isPriceOverridden: boolean;
 
   @Column({ nullable: true })
   description: string;

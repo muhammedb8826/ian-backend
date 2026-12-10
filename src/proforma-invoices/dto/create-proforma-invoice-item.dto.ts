@@ -16,7 +16,13 @@ export class CreateProformaInvoiceItemDto {
   totalAmount: number;
   uomId: string;
   quantity: number;
+  /** Quoted unit price (override allowed while proforma is unlocked). */
   unitPrice: number;
+  /** Catalog/list unit price snapshot. If omitted, resolved from pricing. */
+  @IsOptional()
+  listUnitPrice?: number;
+  @IsOptional()
+  isPriceOverridden?: boolean;
   description?: string;
   isDiscounted?: boolean;
   pricingId: string;

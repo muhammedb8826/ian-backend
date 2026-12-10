@@ -28,6 +28,13 @@ export class CreateOrderItemDto {
     isDiscounted: boolean;
     status: string;
 
+    /**
+     * When set (e.g. converting a locked proforma), use this as revenue
+     * instead of recalculating from the live price list.
+     */
+    @IsOptional()
+    sales?: number;
+
     orderItemNotes: string[];
 
     @IsOptional()

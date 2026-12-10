@@ -263,7 +263,12 @@ export class OrdersService {
           unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
           baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          sales: salesResult.sales || 0,
+          // Prefer explicit quoted sales (proforma convert / price override)
+          // over a live price-list recalculation.
+          sales:
+            item.sales != null && item.sales !== undefined
+              ? parseFloat(item.sales.toString())
+              : salesResult.sales || 0,
         });
       }));
 

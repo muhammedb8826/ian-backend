@@ -70,6 +70,16 @@ export class ProformaInvoice {
   @Column({ type: 'datetime', nullable: true })
   acceptedAt: Date;
 
+  /**
+   * ERP commercial lock: once true (on Accept), unit prices / totals
+   * cannot be changed. Conversion uses these frozen amounts.
+   */
+  @Column({ default: false })
+  pricesLocked: boolean;
+
+  @Column({ type: 'datetime', nullable: true })
+  pricesLockedAt: Date;
+
   @CreateDateColumn()
   createdAt: Date;
 

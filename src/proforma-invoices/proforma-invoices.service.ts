@@ -7,14 +7,17 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ProformaInvoice } from 'src/entities/proforma-invoice.entity';
 import { ProformaInvoiceItem } from 'src/entities/proforma-invoice-item.entity';
+import { Pricing } from 'src/entities/pricing.entity';
 import { CreateProformaInvoiceDto } from './dto/create-proforma-invoice.dto';
 import { UpdateProformaInvoiceDto } from './dto/update-proforma-invoice.dto';
+import { CreateProformaInvoiceItemDto } from './dto/create-proforma-invoice-item.dto';
 import { OrdersService } from 'src/orders/orders.service';
 import { CreateOrderDto } from 'src/orders/dto/create-order.dto';
 
 const EDITABLE_STATUSES = new Set(['Draft', 'Sent']);
 const ACCEPTABLE_STATUSES = new Set(['Draft', 'Sent']);
 const CONVERTIBLE_STATUSES = new Set(['Accepted']);
+const PRICE_EPSILON = 0.0001;
 
 @Injectable()
 export class ProformaInvoicesService {
@@ -23,6 +26,8 @@ export class ProformaInvoicesService {
     private readonly proformaRepository: Repository<ProformaInvoice>,
     @InjectRepository(ProformaInvoiceItem)
     private readonly proformaItemRepository: Repository<ProformaInvoiceItem>,
+    @InjectRepository(Pricing)
+    private readonly pricingRepository: Repository<Pricing>,
     private readonly ordersService: OrdersService,
     private readonly dataSource: DataSource,
   ) {}
@@ -41,30 +46,79 @@ export class ProformaInvoicesService {
     ];
   }
 
-  private mapItems(proformaId: string, items: CreateProformaInvoiceDto['items']) {
-    return items.map((item) =>
-      this.proformaItemRepository.create({
-        proformaInvoiceId: proformaId,
-        itemId: item.itemId,
-        serviceId: item.isNonStockService ? null : item.serviceId || null,
-        nonStockServiceId: item.isNonStockService ? item.nonStockServiceId || null : null,
-        isNonStockService: item.isNonStockService || false,
-        width: item.width != null ? parseFloat(item.width.toString()) : null,
-        height: item.height != null ? parseFloat(item.height.toString()) : null,
-        discount: parseFloat((item.discount || 0).toString()),
-        level: parseFloat((item.level || 0).toString()),
-        totalAmount: parseFloat((item.totalAmount || 0).toString()),
-        uomId: item.uomId,
-        quantity: parseFloat((item.quantity || 0).toString()),
-        unitPrice: parseFloat((item.unitPrice || 0).toString()),
-        description: item.description || '',
-        isDiscounted: item.isDiscounted || false,
-        pricingId: item.pricingId,
-        baseUomId: item.baseUomId,
-        unit: parseFloat((item.unit || 0).toString()),
-        componentsJson: item.components?.length
-          ? JSON.stringify(item.components)
-          : null,
+  private assertPricesEditable(proforma: ProformaInvoice) {
+    if (proforma.pricesLocked || !EDITABLE_STATUSES.has(proforma.status)) {
+      throw new BadRequestException(
+        'Prices are locked on this proforma and cannot be changed',
+      );
+    }
+  }
+
+  private isOverridden(quoted: number, list: number) {
+    return Math.abs(quoted - list) > PRICE_EPSILON;
+  }
+
+  private async resolveLinePricing(item: CreateProformaInvoiceItemDto) {
+    const quotedUnitPrice = parseFloat((item.unitPrice || 0).toString());
+    let listUnitPrice =
+      item.listUnitPrice != null
+        ? parseFloat(item.listUnitPrice.toString())
+        : NaN;
+
+    if (Number.isNaN(listUnitPrice)) {
+      const pricing = await this.pricingRepository.findOne({
+        where: { id: item.pricingId },
+      });
+      listUnitPrice = pricing
+        ? parseFloat((pricing.sellingPrice || 0).toString())
+        : quotedUnitPrice;
+    }
+
+    const isPriceOverridden =
+      item.isPriceOverridden != null
+        ? !!item.isPriceOverridden
+        : this.isOverridden(quotedUnitPrice, listUnitPrice);
+
+    return { quotedUnitPrice, listUnitPrice, isPriceOverridden };
+  }
+
+  private async mapItems(
+    proformaId: string,
+    items: CreateProformaInvoiceItemDto[],
+  ) {
+    return Promise.all(
+      items.map(async (item) => {
+        const { quotedUnitPrice, listUnitPrice, isPriceOverridden } =
+          await this.resolveLinePricing(item);
+
+        return this.proformaItemRepository.create({
+          proformaInvoiceId: proformaId,
+          itemId: item.itemId,
+          serviceId: item.isNonStockService ? null : item.serviceId || null,
+          nonStockServiceId: item.isNonStockService
+            ? item.nonStockServiceId || null
+            : null,
+          isNonStockService: item.isNonStockService || false,
+          width: item.width != null ? parseFloat(item.width.toString()) : null,
+          height:
+            item.height != null ? parseFloat(item.height.toString()) : null,
+          discount: parseFloat((item.discount || 0).toString()),
+          level: parseFloat((item.level || 0).toString()),
+          totalAmount: parseFloat((item.totalAmount || 0).toString()),
+          uomId: item.uomId,
+          quantity: parseFloat((item.quantity || 0).toString()),
+          unitPrice: quotedUnitPrice,
+          listUnitPrice,
+          isPriceOverridden,
+          description: item.description || '',
+          isDiscounted: item.isDiscounted || false,
+          pricingId: item.pricingId,
+          baseUomId: item.baseUomId,
+          unit: parseFloat((item.unit || 0).toString()),
+          componentsJson: item.components?.length
+            ? JSON.stringify(item.components)
+            : null,
+        });
       }),
     );
   }
@@ -102,6 +156,9 @@ export class ProformaInvoicesService {
       if (!item.baseUomId) {
         throw new BadRequestException('Base UOM ID is required for all proforma items');
       }
+      if (item.unitPrice == null || Number.isNaN(Number(item.unitPrice))) {
+        throw new BadRequestException('Unit price is required for all proforma items');
+      }
     }
   }
 
@@ -134,10 +191,12 @@ export class ProformaInvoicesService {
         internalNote: dto.internalNote || '',
         fileNames: dto.fileNames || [],
         salesPartnersId: dto.salesPartnersId || dto.salesPartner?.id || null,
+        pricesLocked: false,
+        pricesLockedAt: null,
       });
 
       const saved = await queryRunner.manager.save(ProformaInvoice, proforma);
-      const items = this.mapItems(saved.id, dto.items);
+      const items = await this.mapItems(saved.id, dto.items);
       await queryRunner.manager.save(ProformaInvoiceItem, items);
       await queryRunner.commitTransaction();
 
@@ -201,6 +260,7 @@ export class ProformaInvoicesService {
     }
 
     if (dto.items) {
+      this.assertPricesEditable(existing);
       this.validateItems(dto.items);
     }
 
@@ -249,7 +309,7 @@ export class ProformaInvoicesService {
         await queryRunner.manager.delete(ProformaInvoiceItem, {
           proformaInvoiceId: id,
         });
-        const items = this.mapItems(id, dto.items);
+        const items = await this.mapItems(id, dto.items);
         await queryRunner.manager.save(ProformaInvoiceItem, items);
       }
 
@@ -282,6 +342,10 @@ export class ProformaInvoicesService {
     return this.findOne(id);
   }
 
+  /**
+   * Customer acceptance freezes commercial terms (ERP standard).
+   * After this, prices cannot be edited; conversion uses the snapshot.
+   */
   async accept(id: string) {
     const existing = await this.findOne(id);
     if (!ACCEPTABLE_STATUSES.has(existing.status)) {
@@ -289,8 +353,15 @@ export class ProformaInvoicesService {
         `Proforma in status "${existing.status}" cannot be accepted`,
       );
     }
+    if (!existing.items?.length) {
+      throw new BadRequestException('Cannot accept a proforma with no items');
+    }
+
+    const now = new Date();
     existing.status = 'Accepted';
-    existing.acceptedAt = new Date();
+    existing.acceptedAt = now;
+    existing.pricesLocked = true;
+    existing.pricesLockedAt = now;
     await this.proformaRepository.save(existing);
     return this.findOne(id);
   }
@@ -316,6 +387,11 @@ export class ProformaInvoicesService {
     if (!CONVERTIBLE_STATUSES.has(proforma.status)) {
       throw new BadRequestException(
         `Only accepted proformas can be converted (current: ${proforma.status})`,
+      );
+    }
+    if (!proforma.pricesLocked) {
+      throw new BadRequestException(
+        'Proforma prices must be locked (accepted) before conversion',
       );
     }
     if (!proforma.items?.length) {
@@ -365,7 +441,9 @@ export class ProformaInvoicesService {
           adminApproval: false,
           uomId: item.uomId,
           quantity: item.quantity,
+          // Locked quoted commercial amounts — do not reprice from catalog
           unitPrice: item.unitPrice,
+          sales: item.totalAmount,
           description: item.description,
           isDiscounted: item.isDiscounted,
           status: 'Received',
