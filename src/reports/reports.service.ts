@@ -112,15 +112,13 @@ export class ReportsService {
   async getCompanyProfitReport(query: CompanyProfitReportRequest) {
     const filters = this.normalizeFilters(query);
 
+    // Keep joins lean — component trees made this report hang under load.
     const queryBuilder = this.orderRepository
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')
       .leftJoinAndSelect('order.salesPartner', 'salesPartner')
       .leftJoinAndSelect('order.orderItems', 'orderItems')
       .leftJoinAndSelect('orderItems.item', 'item')
-      .leftJoinAndSelect('orderItems.components', 'orderItemComponents')
-      .leftJoinAndSelect('orderItemComponents.item', 'orderItemComponentItem')
-      .leftJoinAndSelect('orderItemComponents.uom', 'orderItemComponentUom')
       .leftJoinAndSelect('orderItems.service', 'service')
       .leftJoinAndSelect('orderItems.nonStockService', 'nonStockService')
       .leftJoinAndSelect('orderItems.pricing', 'pricing')
@@ -222,8 +220,9 @@ export class ReportsService {
       throw new BadRequestException('page must be a positive integer');
     }
 
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-      throw new BadRequestException('limit must be between 1 and 200');
+    // Allow large limits for export/print-all (UI caps page sizes separately).
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10000) {
+      throw new BadRequestException('limit must be between 1 and 10000');
     }
 
     const search = query.search?.trim() || undefined;
@@ -599,6 +598,12 @@ export class ReportsService {
   }
 
   private getOrderItemCost(orderItem: OrderItems): number {
+    // Prefer the stored line cost (already includes BOM when saved).
+    const storedCost = this.toNumber(orderItem.totalCost);
+    if (storedCost > 0) {
+      return storedCost;
+    }
+
     const componentsCost = (orderItem.components ?? []).reduce(
       (sum, component) => sum + this.toNumber(component.totalCost),
       0,
@@ -624,7 +629,7 @@ export class ReportsService {
       return unit * costPrice;
     }
 
-    return this.toNumber(orderItem.totalCost);
+    return storedCost;
   }
 
   private getScopeShare(
