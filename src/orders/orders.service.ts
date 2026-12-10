@@ -318,28 +318,45 @@ export class OrdersService {
           totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
           remainingAmount: remainingAmount,
           status: paymentStatus,
-          forcePayment: paymentTermData.forcePayment || false,
+          forcePayment: Boolean(paymentTermData.forcePayment),
         });
 
         const savedPaymentTerm = await queryRunner.manager.save(PaymentTerm, paymentTerm);
 
-        // Create payment transactions if provided
+        // Create payment transactions if provided (skip zero-amount placeholders)
         if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions.map(transaction => {
-            const statusStr = typeof transaction.status === 'string' ? transaction.status.toLowerCase() : '';
-            const normalizedStatus = statusStr === 'paid' ? 'Paid' : statusStr === 'pending' ? 'Pending' : (transaction.status || 'Pending');
-            return this.paymentTransactionRepository.create({
-              paymentTermId: savedPaymentTerm.id,
-              date: transaction.date ? new Date(transaction.date) : new Date(),
-              paymentMethod: transaction.paymentMethod,
-              reference: transaction.reference || '',
-              amount: parseFloat((transaction.amount || 0).toString()),
-              status: normalizedStatus,
-              description: transaction.description || '',
+          const paymentTransactions = paymentTermData.transactions
+            .filter(
+              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
+            )
+            .map((transaction) => {
+              const statusStr =
+                typeof transaction.status === 'string'
+                  ? transaction.status.toLowerCase()
+                  : '';
+              const normalizedStatus =
+                statusStr === 'paid'
+                  ? 'Paid'
+                  : statusStr === 'pending'
+                    ? 'Pending'
+                    : transaction.status || 'Pending';
+              return this.paymentTransactionRepository.create({
+                paymentTermId: savedPaymentTerm.id,
+                date: transaction.date ? new Date(transaction.date) : new Date(),
+                paymentMethod: transaction.paymentMethod,
+                reference: transaction.reference || '',
+                amount: parseFloat((transaction.amount || 0).toString()),
+                status: normalizedStatus,
+                description: transaction.description || '',
+              });
             });
-          });
 
-          await queryRunner.manager.save(PaymentTransaction, paymentTransactions);
+          if (paymentTransactions.length > 0) {
+            await queryRunner.manager.save(
+              PaymentTransaction,
+              paymentTransactions,
+            );
+          }
         }
       }
 
@@ -623,15 +640,17 @@ export class OrdersService {
       });
     }
 
-    // Validate missing fields for paymentTerm (supports array or object)
+    // Payment transactions are optional on update (same as create).
+    // Pay-later / forcePayment=false orders often have none until delivery.
     if (paymentTerm) {
       const paymentTermData = Array.isArray(paymentTerm) ? paymentTerm[0] : paymentTerm;
-      if (!paymentTermData.transactions || paymentTermData.transactions.length === 0) {
-        throw new BadRequestException('Payment term transactions are missing.');
-      }
-      paymentTermData.transactions.forEach((transaction, index) => {
-        if (!transaction.paymentMethod) {
-          throw new BadRequestException(`Payment method for payment term transaction #${index + 1} is missing.`);
+      const transactions = paymentTermData.transactions || [];
+      transactions.forEach((transaction, index) => {
+        const amount = parseFloat((transaction.amount || 0).toString());
+        if (amount > 0 && !transaction.paymentMethod) {
+          throw new BadRequestException(
+            `Payment method for payment term transaction #${index + 1} is missing.`,
+          );
         }
       });
     }
@@ -841,7 +860,7 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: paymentTermData.forcePayment || false,
+            forcePayment: Boolean(paymentTermData.forcePayment),
           });
           paymentTermIdToUse = existingPaymentTerm.id;
 
@@ -854,26 +873,43 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: paymentTermData.forcePayment || false,
+            forcePayment: Boolean(paymentTermData.forcePayment),
           });
           paymentTermIdToUse = created.id;
         }
 
         if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions.map(transaction => {
-            const statusStr = typeof transaction.status === 'string' ? transaction.status.toLowerCase() : '';
-            const normalizedStatus = statusStr === 'paid' ? 'Paid' : statusStr === 'pending' ? 'Pending' : (transaction.status || 'Pending');
-            return this.paymentTransactionRepository.create({
-              paymentTermId: paymentTermIdToUse,
-              date: transaction.date ? new Date(transaction.date) : new Date(),
-              paymentMethod: transaction.paymentMethod,
-              reference: transaction.reference || '',
-              amount: parseFloat((transaction.amount || 0).toString()),
-              status: normalizedStatus,
-              description: transaction.description || '',
+          const paymentTransactions = paymentTermData.transactions
+            .filter(
+              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
+            )
+            .map((transaction) => {
+              const statusStr =
+                typeof transaction.status === 'string'
+                  ? transaction.status.toLowerCase()
+                  : '';
+              const normalizedStatus =
+                statusStr === 'paid'
+                  ? 'Paid'
+                  : statusStr === 'pending'
+                    ? 'Pending'
+                    : transaction.status || 'Pending';
+              return this.paymentTransactionRepository.create({
+                paymentTermId: paymentTermIdToUse,
+                date: transaction.date ? new Date(transaction.date) : new Date(),
+                paymentMethod: transaction.paymentMethod,
+                reference: transaction.reference || '',
+                amount: parseFloat((transaction.amount || 0).toString()),
+                status: normalizedStatus,
+                description: transaction.description || '',
+              });
             });
-          });
-          await queryRunner.manager.save(PaymentTransaction, paymentTransactions);
+          if (paymentTransactions.length > 0) {
+            await queryRunner.manager.save(
+              PaymentTransaction,
+              paymentTransactions,
+            );
+          }
         }
       }
 
