@@ -28,6 +28,7 @@ import { OperatorStockModule } from './operator-stock/operator-stock.module';
 import { OrdersModule } from './orders/orders.module';
 import { OrderItemsModule } from './order-items/order-items.module';
 import { ProformaInvoicesModule } from './proforma-invoices/proforma-invoices.module';
+import { SiteSettingsModule } from './site-settings/site-settings.module';
 import { CustomersModule } from './customers/customers.module';
 import { SalesPartnersModule } from './sales-partners/sales-partners.module';
 import { PaymentTermsModule } from './payment-terms/payment-terms.module';
@@ -102,6 +103,7 @@ import configuration from './config/configuration';
     SaleItemNotesModule,
     SalesPartnersModule,
     ServicesModule,
+    SiteSettingsModule,
     UnitCategoryModule,
     UomModule,
     UsersModule,

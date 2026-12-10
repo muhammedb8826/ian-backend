@@ -1,19 +1,27 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Unique } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 
 @Entity('fixed_cost')
-@Unique(['description'])
 export class FixedCost {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column('float')
-  monthlyFixedCost: number;
+  amount: number;
 
-  @Column('float')
-  dailyFixedCost: number;
+  @Column({ type: 'date' })
+  expenseDate: string;
 
   @Column()
   description: string;
+
+  @Column({ type: 'text', nullable: true })
+  note: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

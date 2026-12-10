@@ -1290,50 +1290,29 @@ export class OrdersService {
     return { sales, unit, baseUomId };
   }
 
-  // Get total daily fixed cost (always sum dailyFixedCost, ignore monthly)
+  // Legacy single-day profit paths must not invent recurring overhead.
   private async getTotalDailyFixedCost(): Promise<number> {
-    const fixedCosts = await this.fixedCostRepository.find();
-    // Always sum dailyFixedCost, ignore monthlyFixedCost
-    const totalDailyCost = fixedCosts.reduce((total, fixedCost) => {
-      return total + (fixedCost.dailyFixedCost || 0);
-    }, 0);
-    return totalDailyCost;
+    return 0;
   }
 
-  // Get total daily fixed cost for a specific date range
-  private async getTotalDailyFixedCostForDateRange(startDate: Date, endDate: Date): Promise<number> {
-    const fixedCosts = await this.fixedCostRepository.find();
-    
-    // Calculate the number of days in the date range (inclusive)
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    const timeDiff = end.getTime() - start.getTime();
-    const daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24)) + 1; // +1 to include both start and end dates
-    
-    console.log(`📅 Date range: ${startDate.toISOString().split('T')[0]} to ${endDate.toISOString().split('T')[0]} (${daysDiff} days)`);
-    
-    // Calculate total fixed cost for the period
-    // If monthlyFixedCost is provided, use it to calculate daily cost
-    // Otherwise, use the dailyFixedCost directly
-    const totalFixedCost = fixedCosts.reduce((total, fixedCost) => {
-      let costForPeriod = 0;
-      
-      if (fixedCost.monthlyFixedCost > 0) {
-        // Convert monthly to daily (assuming 30 days per month)
-        const dailyCost = fixedCost.monthlyFixedCost / 30;
-        costForPeriod = dailyCost * daysDiff;
-        console.log(`💰 ${fixedCost.description}: $${fixedCost.monthlyFixedCost}/month = $${dailyCost.toFixed(2)}/day × ${daysDiff} days = $${costForPeriod.toFixed(2)}`);
-      } else {
-        // Use dailyFixedCost directly
-        costForPeriod = fixedCost.dailyFixedCost * daysDiff;
-        console.log(`💰 ${fixedCost.description}: $${fixedCost.dailyFixedCost}/day × ${daysDiff} days = $${costForPeriod.toFixed(2)}`);
-      }
-      
-      return total + costForPeriod;
-    }, 0);
-    
-    console.log(`📊 Total fixed cost for period: $${totalFixedCost.toFixed(2)}`);
-    return totalFixedCost;
+  // Sum only manually recorded expenses inside the requested period.
+  private async getTotalDailyFixedCostForDateRange(
+    startDate: Date,
+    endDate: Date,
+  ): Promise<number> {
+    const startKey = new Date(startDate).toISOString().slice(0, 10);
+    const endKey = new Date(endDate).toISOString().slice(0, 10);
+
+    const result = await this.fixedCostRepository
+      .createQueryBuilder('expense')
+      .select('COALESCE(SUM(expense.amount), 0)', 'total')
+      .where('expense.expenseDate BETWEEN :startDate AND :endDate', {
+        startDate: startKey,
+        endDate: endKey,
+      })
+      .getRawOne<{ total: string | number }>();
+
+    return Number(result?.total || 0);
   }
 
   // Calculate profit for an order item

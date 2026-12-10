@@ -33,4 +33,5 @@ export * from './user.entity';
 export * from './vendor.entity';
 export * from './file-path.entity';
 export * from './proforma-invoice.entity';
-export * from './proforma-invoice-item.entity'; 
+export * from './proforma-invoice-item.entity';
+export * from './site-settings.entity'; 

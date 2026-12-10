@@ -1,4 +1,4 @@
-import { Injectable, ConflictException } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { CreateFixedCostDto } from './dto/create-fixed-cost.dto';
 import { UpdateFixedCostDto } from './dto/update-fixed-cost.dto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -14,22 +14,29 @@ export class FixedCostService {
 
   async create(createFixedCostDto: CreateFixedCostDto) {
     try {
-      return await this.fixedCostRepository.save(createFixedCostDto);
+      return await this.fixedCostRepository.save({
+        amount: createFixedCostDto.amount,
+        expenseDate: createFixedCostDto.expenseDate,
+        description: createFixedCostDto.description.trim(),
+        note: createFixedCostDto.note?.trim() || null,
+      });
     } catch (error) {
-      // MySQL error code for duplicate entry is 1062
-      if (error.code === 'ER_DUP_ENTRY' || error.errno === 1062) {
-        throw new ConflictException('A fixed cost with this description already exists.');
-      }
-      throw error;
+      throw new ConflictException(
+        error?.message || 'Unable to create expense',
+      );
     }
   }
 
   async findAll(skip: number, take: number) {
     const [fixedCosts, total] = await this.fixedCostRepository.findAndCount({
-      skip: +skip,
-      take: +take,
-      order: { createdAt: 'DESC' },
+      skip: Number(skip),
+      take: Number(take),
+      order: {
+        expenseDate: 'DESC',
+        createdAt: 'DESC',
+      },
     });
+
     return { fixedCosts, total };
   }
 
@@ -38,7 +45,22 @@ export class FixedCostService {
   }
 
   update(id: string, updateFixedCostDto: UpdateFixedCostDto) {
-    return this.fixedCostRepository.update(id, updateFixedCostDto);
+    const payload: Partial<FixedCost> = {};
+
+    if (updateFixedCostDto.amount !== undefined) {
+      payload.amount = updateFixedCostDto.amount;
+    }
+    if (updateFixedCostDto.expenseDate !== undefined) {
+      payload.expenseDate = updateFixedCostDto.expenseDate;
+    }
+    if (updateFixedCostDto.description !== undefined) {
+      payload.description = updateFixedCostDto.description.trim();
+    }
+    if (updateFixedCostDto.note !== undefined) {
+      payload.note = updateFixedCostDto.note?.trim() || null;
+    }
+
+    return this.fixedCostRepository.update(id, payload);
   }
 
   remove(id: string) {

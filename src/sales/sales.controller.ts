@@ -13,10 +13,22 @@ export class SalesController {
   }
 
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
-    const skip = (page - 1) * limit
-    const take = limit
-    return this.salesService.findAll(skip, take);
+  findAll(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+    @Query('search') search?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('status') status?: string,
+  ) {
+    const skip = (page - 1) * limit;
+    const take = limit;
+    return this.salesService.findAll(skip, take, {
+      search,
+      startDate,
+      endDate,
+      status,
+    });
   }
 
   @Get('all')
