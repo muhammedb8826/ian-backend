@@ -23,6 +23,12 @@ class GlobalExceptionFilter implements ExceptionFilter {
         ? exception.getResponse()
         : 'Internal server error';
 
+    if (!(exception instanceof HttpException)) {
+      // Surface unexpected errors in logs for local debugging.
+      // eslint-disable-next-line no-console
+      console.error(exception);
+    }
+
     response.status(status).json({
       statusCode: status,
       timestamp: new Date().toISOString(),
