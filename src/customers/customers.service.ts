@@ -38,15 +38,21 @@ export class CustomersService {
     return await this.customerRepository.save(customer);
   }
 
-  async findAll(skip: number, take: number) {
-    const [customers, total] = await this.customerRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.customerRepository
+      .createQueryBuilder('customer')
+      .orderBy('customer.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
 
+    if (search?.trim()) {
+      queryBuilder.andWhere(
+        '(LOWER(customer.fullName) LIKE LOWER(:search) OR LOWER(customer.email) LIKE LOWER(:search) OR LOWER(customer.phone) LIKE LOWER(:search))',
+        { search: `%${search.trim()}%` },
+      );
+    }
+
+    const [customers, total] = await queryBuilder.getManyAndCount();
     return { customers, total };
   }
 

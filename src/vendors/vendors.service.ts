@@ -48,19 +48,26 @@ export class VendorsService {
     return await this.vendorRepository.save(vendor);
   }
 
-  async findAll(skip: number, take: number) {
-    const [vendors, total] = await this.vendorRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.vendorRepository
+      .createQueryBuilder('vendor')
+      .orderBy('vendor.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
 
-    return {
-      vendors,
-      total
-    };
+    if (search?.trim()) {
+      queryBuilder.andWhere(
+        `(LOWER(vendor.fullName) LIKE LOWER(:search)
+          OR LOWER(vendor.email) LIKE LOWER(:search)
+          OR LOWER(vendor.phone) LIKE LOWER(:search)
+          OR LOWER(COALESCE(vendor.address, '')) LIKE LOWER(:search)
+          OR LOWER(COALESCE(vendor.company, '')) LIKE LOWER(:search))`,
+        { search: `%${search.trim()}%` },
+      );
+    }
+
+    const [vendors, total] = await queryBuilder.getManyAndCount();
+    return { vendors, total };
   }
 
   async findAllVendors(search?: string) {

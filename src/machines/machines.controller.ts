@@ -13,10 +13,14 @@ export class MachinesController {
   }
 
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
-    const skip = (page - 1) * limit
-    const take = limit
-    return this.machinesService.findAll(skip, take);
+  findAll(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+    @Query('search') search?: string,
+  ) {
+    const skip = (page - 1) * limit;
+    const take = limit;
+    return this.machinesService.findAll(skip, take, search);
   }
 
   @Get('all')

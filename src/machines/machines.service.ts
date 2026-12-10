@@ -34,19 +34,23 @@ export class MachinesService {
     return await this.machineRepository.save(machine);
   }
 
-  async findAll(skip: number, take: number) {
-    const [machines, total] = await this.machineRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
-    
-    return {
-      machines,
-      total
-    };
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.machineRepository
+      .createQueryBuilder('machine')
+      .orderBy('machine.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
+
+    if (search?.trim()) {
+      queryBuilder.andWhere(
+        `(LOWER(machine.name) LIKE LOWER(:search)
+          OR LOWER(COALESCE(machine.description, '')) LIKE LOWER(:search))`,
+        { search: `%${search.trim()}%` },
+      );
+    }
+
+    const [machines, total] = await queryBuilder.getManyAndCount();
+    return { machines, total };
   }
 
   async findAllMachines() {

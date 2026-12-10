@@ -42,18 +42,26 @@ export class UsersService {
     return this.userRepository.save(user);
   }
 
-  async findAll(skip: number, take: number) {
-    const [users, total] = await this.userRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
-    return {
-      users,
-      total
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.userRepository
+      .createQueryBuilder('user')
+      .orderBy('user.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
+
+    if (search?.trim()) {
+      queryBuilder.andWhere(
+        `(LOWER(user.first_name) LIKE LOWER(:search)
+          OR LOWER(user.last_name) LIKE LOWER(:search)
+          OR LOWER(user.email) LIKE LOWER(:search)
+          OR LOWER(COALESCE(user.phone, '')) LIKE LOWER(:search)
+          OR LOWER(CAST(user.roles AS CHAR)) LIKE LOWER(:search))`,
+        { search: `%${search.trim()}%` },
+      );
     }
+
+    const [users, total] = await queryBuilder.getManyAndCount();
+    return { users, total };
   }
 
   async findAllUsers() {
