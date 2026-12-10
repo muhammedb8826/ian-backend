@@ -13,8 +13,9 @@ import { extname } from 'path';
 import { SiteSettingsService } from './site-settings.service';
 import { UpdateSiteSettingsDto } from './dto/update-site-settings.dto';
 import { Public } from 'src/decorators/public.decorator';
-
+import { RequirePermissions } from '../decorators';
 @Controller('site-settings')
+@RequirePermissions('settings.manage')
 export class SiteSettingsController {
   constructor(private readonly siteSettingsService: SiteSettingsService) {}
 

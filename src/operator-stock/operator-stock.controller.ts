@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { OperatorStockService } from './operator-stock.service';
 import { CreateOperatorStockDto } from './dto/create-operator-stock.dto';
 import { UpdateOperatorStockDto } from './dto/update-operator-stock.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('operator-stocks')
+@RequirePermissions('store_requests.read', 'store_requests.manage', 'operator_stock.read', 'operator_stock.manage', 'stock.read')
 export class OperatorStockController {
   constructor(private readonly operatorStockService: OperatorStockService) {}
 

@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { SalesPartnersService } from './sales-partners.service';
 import { CreateSalesPartnerDto } from './dto/create-sales-partner.dto';
 import { UpdateSalesPartnerDto } from './dto/update-sales-partner.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('sales-partners')
+@RequirePermissions('sales_partners.read', 'sales_partners.manage')
 export class SalesPartnersController {
   constructor(private readonly salesPartnersService: SalesPartnersService) {}
 

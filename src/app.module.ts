@@ -5,7 +5,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import * as entities from './entities';
 
 // Guards
-import { AtGuard } from './common';
+import { AtGuard, PermissionsGuard } from './common';
+import { RbacModule } from './rbac/rbac.module';
 
 // Modules
 import { AuthModule } from './auth/auth.module';
@@ -113,12 +114,17 @@ import configuration from './config/configuration';
     FixedCostModule,
     FilePathModule,
     NonStockServicesModule,
+    RbacModule,
   ],
   providers: [
-    // Global Guards
+    // Global Guards (order: JWT first, then dynamic permissions)
     {
       provide: APP_GUARD,
       useClass: AtGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionsGuard,
     },
     
     // Shared Services

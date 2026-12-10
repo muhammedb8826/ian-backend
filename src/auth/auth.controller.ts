@@ -3,14 +3,14 @@ import { Controller, Post, Body, UseGuards, HttpCode, HttpStatus, } from '@nestj
 import { AuthService } from './auth.service';
 import { AuthDto } from './dto';
 import { Tokens } from './types';
-import { AtGuard, RtGuard } from 'src/common';
-import { GetCurrentUser, GetCurrentUserId } from 'src/decorators';
-
+import { RtGuard } from 'src/common';
+import { GetCurrentUser, GetCurrentUserId, RequirePermissions } from 'src/decorators';
 @Controller()
 export class AuthController {
     constructor(private authService: AuthService) {}
-    
-    @Public()
+
+    /** Public self-signup disabled — admins create users via /users */
+    @RequirePermissions('users.manage')
     @Post('signup')
     @HttpCode(HttpStatus.CREATED)
     async signupLocal(@Body() dto: AuthDto): Promise<{ tokens: Tokens, user: any }>{
@@ -24,7 +24,6 @@ export class AuthController {
         return this.authService.signinLocal(dto);
     }
 
-    @UseGuards(AtGuard)
     @Post('logout')
     @HttpCode(HttpStatus.OK)
     async logout(@GetCurrentUserId() userId: string){

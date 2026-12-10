@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { DiscountsService } from './discounts.service';
 import { CreateDiscountDto } from './dto/create-discount.dto';
 import { UpdateDiscountDto } from './dto/update-discount.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('discounts')
+@RequirePermissions('settings.manage')
 export class DiscountsController {
   constructor(private readonly discountsService: DiscountsService) {}
 
@@ -12,6 +13,7 @@ export class DiscountsController {
     return this.discountsService.create(createDiscountDto);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
   async findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
     const skip = (page - 1) * limit
@@ -19,11 +21,13 @@ export class DiscountsController {
     return this.discountsService.findAll(skip, take);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('all')
   async findAllDiscounts() {
     return this.discountsService.findAllDiscounts();
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.discountsService.findOne(id);

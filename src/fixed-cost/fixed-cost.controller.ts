@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { FixedCostService } from './fixed-cost.service';
 import { CreateFixedCostDto } from './dto/create-fixed-cost.dto';
 import { UpdateFixedCostDto } from './dto/update-fixed-cost.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('fixed-cost')
+@RequirePermissions('reports.read', 'expenses.read', 'expenses.manage', 'commissions.read')
 export class FixedCostController {
   constructor(private readonly fixedCostService: FixedCostService) {}
 

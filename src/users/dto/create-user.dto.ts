@@ -1,43 +1,63 @@
-import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString } from "class-validator";
-import { Role } from "src/enums/role.enum";
+import {
+  IsBoolean,
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  ValidateIf,
+} from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class CreateUserDto {
-    @IsEmail()
-    @IsNotEmpty()
-    email: string;
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
 
-    @IsNotEmpty()
-    @IsString()
-    password: string;
+  @IsNotEmpty()
+  @IsString()
+  password: string;
 
-    @IsNotEmpty()
-    @IsString()
-    confirm_password: string;
+  @IsNotEmpty()
+  @IsString()
+  confirm_password: string;
 
-    @IsNotEmpty()
-    @IsString()
-    first_name: string;
+  @IsNotEmpty()
+  @IsString()
+  first_name: string;
 
-    @IsNotEmpty()
-    @IsString()
-    middle_name: string;
-    last_name: string;
+  @IsNotEmpty()
+  @IsString()
+  middle_name: string;
 
-    @IsNotEmpty()
-    gender: string;
+  @IsString()
+  last_name: string;
 
-    @IsNotEmpty()
-    phone: string;
+  @IsNotEmpty()
+  gender: string;
 
-    @IsOptional()
-    address: string;
+  @IsNotEmpty()
+  phone: string;
 
-    @IsEnum(Role)
-    roles: Role;
+  @IsOptional()
+  address: string;
 
-    @IsOptional()
-    @IsString()
-    profile: string;
+  /** Preferred: rbac role id */
+  @IsOptional()
+  @IsString()
+  roleId?: string;
 
-    is_active: boolean;
+  /** Legacy: role code e.g. RECEPTION — still accepted */
+  @ValidateIf((o) => !o.roleId)
+  @IsString()
+  @IsNotEmpty()
+  roles?: string;
+
+  @IsOptional()
+  @IsString()
+  profile: string;
+
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsOptional()
+  @IsBoolean()
+  is_active: boolean;
 }

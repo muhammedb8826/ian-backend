@@ -2,8 +2,9 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { BomService } from './bom.service';
 import { CreateItemBomDto } from './dto/create-item-bom.dto';
 import { UpdateItemBomDto } from './dto/update-item-bom.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('item-bom')
+@RequirePermissions('items.manage', 'machines.manage', 'services.manage', 'item_bom.manage')
 export class BomController {
   constructor(private readonly bomService: BomService) {}
 

@@ -11,11 +11,13 @@ import {
 import { ProformaInvoicesService } from './proforma-invoices.service';
 import { CreateProformaInvoiceDto } from './dto/create-proforma-invoice.dto';
 import { UpdateProformaInvoiceDto } from './dto/update-proforma-invoice.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('proforma-invoices')
+@RequirePermissions('customers.read', 'customers.manage', 'proformas.read')
 export class ProformaInvoicesController {
   constructor(private readonly proformaInvoicesService: ProformaInvoicesService) {}
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Post()
   create(@Body() dto: CreateProformaInvoiceDto) {
     return this.proformaInvoicesService.create(dto);
@@ -37,31 +39,37 @@ export class ProformaInvoicesController {
     return this.proformaInvoicesService.findOne(id);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateProformaInvoiceDto) {
     return this.proformaInvoicesService.update(id, dto);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.proformaInvoicesService.remove(id);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/send')
-  markSent(@Param('id') id: string) {
+  send(@Param('id') id: string) {
     return this.proformaInvoicesService.markSent(id);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/accept')
   accept(@Param('id') id: string) {
     return this.proformaInvoicesService.accept(id);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/reject')
   reject(@Param('id') id: string) {
     return this.proformaInvoicesService.reject(id);
   }
 
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/convert-to-order')
   convertToOrder(@Param('id') id: string) {
     return this.proformaInvoicesService.convertToOrder(id);

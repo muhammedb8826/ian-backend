@@ -1,4 +1,16 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, UseInterceptors, BadRequestException, UploadedFile, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  UseInterceptors,
+  BadRequestException,
+  UploadedFile,
+  Query,
+} from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -6,40 +18,47 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
-import { Role } from '../enums/role.enum';
-import { User } from '../entities/user.entity';
-import { AtGuard, RolesGuard } from '../common';
-import { Roles } from '../decorators';
+import { RequirePermissions } from '../decorators';
 
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Post()
-  @UseInterceptors(FileInterceptor('profile', {
-    storage: diskStorage({
-      destination: './uploads/profile',
-      filename: (req, file, cb) => {
-        const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname)}`;
-        cb(null, uniqueSuffix);
+  @RequirePermissions('users.manage')
+  @UseInterceptors(
+    FileInterceptor('profile', {
+      storage: diskStorage({
+        destination: './uploads/profile',
+        filename: (req, file, cb) => {
+          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname)}`;
+          cb(null, uniqueSuffix);
+        },
+      }),
+      fileFilter: (req, file, cb) => {
+        const validExtensions = /\.(jpg|jpeg|png|gif|webp|tiff|bmp)$/i;
+        if (!file.originalname.match(validExtensions)) {
+          return cb(
+            new BadRequestException('Only image files are allowed!'),
+            false,
+          );
+        }
+        cb(null, true);
       },
     }),
-    fileFilter: (req, file, cb) => {
-      const validExtensions = /\.(jpg|jpeg|png|gif|webp|tiff|bmp)$/i;
-      if (!file.originalname.match(validExtensions)) {
-        return cb(new BadRequestException('Only image files are allowed!'), false);
-      }
-      cb(null, true);
-    },
-  }))
-  async create(@UploadedFile() file: any, @Body() createUserDto: CreateUserDto) {
+  )
+  async create(
+    @UploadedFile() file: any,
+    @Body() createUserDto: CreateUserDto,
+  ) {
     if (file) {
-      createUserDto.profile = file.filename; // Save the filename in the DTO
+      createUserDto.profile = file.filename;
     }
     return this.usersService.create(createUserDto);
   }
 
   @Get()
+  @RequirePermissions('users.read', 'users.manage')
   findAll(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
@@ -51,55 +70,71 @@ export class UsersController {
   }
 
   @Get('all')
+  @RequirePermissions('users.read', 'users.manage')
   findAllUsers() {
     return this.usersService.findAllUsers();
   }
 
   @Get('by-role')
-  getUserByRole(@Query('roles') roles?: Role): Promise<User[]> {
+  @RequirePermissions('users.read', 'users.manage', 'orders.read')
+  getUserByRole(@Query('roles') roles?: string) {
     if (roles) {
-      return this.usersService.getUserByRole(roles);
+      return this.usersService.getUserByRole(roles as any);
     }
     return this.usersService.findAllUsers();
   }
 
   @Get(':id')
+  @RequirePermissions('users.read', 'users.manage')
   findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
   }
 
   @Patch(':id/reset-password')
-  @UseGuards(AtGuard, RolesGuard)
-  @Roles(Role.ADMIN)
-  resetPassword(@Param('id') id: string, @Body() resetPasswordDto: ResetPasswordDto) {
+  @RequirePermissions('users.manage')
+  resetPassword(
+    @Param('id') id: string,
+    @Body() resetPasswordDto: ResetPasswordDto,
+  ) {
     return this.usersService.resetPassword(id, resetPasswordDto.newPassword);
   }
 
   @Patch(':id')
-  @UseInterceptors(FileInterceptor('profile', {
+  @RequirePermissions('users.manage')
+  @UseInterceptors(
+    FileInterceptor('profile', {
       storage: diskStorage({
-          destination: './uploads/profile',
-          filename: (req, file, cb) => {
-            const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname)}`;
-            cb(null, uniqueSuffix);
-          },
-        }),
-        fileFilter: (req, file, cb) => {
-          const validExtensions = /\.(jpg|jpeg|png|gif|webp|tiff|bmp)$/i;
-          if (!file.originalname.match(validExtensions)) {
-            return cb(new BadRequestException('Only image files are allowed!'), false);
-          }
-          cb(null, true);
+        destination: './uploads/profile',
+        filename: (req, file, cb) => {
+          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname)}`;
+          cb(null, uniqueSuffix);
         },
-  }))
-  async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto, @UploadedFile() profile: any) {
-      if (profile) {
-          updateUserDto.profile = profile.filename;
-      }
-      return this.usersService.update(id, updateUserDto);
+      }),
+      fileFilter: (req, file, cb) => {
+        const validExtensions = /\.(jpg|jpeg|png|gif|webp|tiff|bmp)$/i;
+        if (!file.originalname.match(validExtensions)) {
+          return cb(
+            new BadRequestException('Only image files are allowed!'),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async update(
+    @Param('id') id: string,
+    @Body() updateUserDto: UpdateUserDto,
+    @UploadedFile() profile: any,
+  ) {
+    if (profile) {
+      updateUserDto.profile = profile.filename;
+    }
+    return this.usersService.update(id, updateUserDto);
   }
 
   @Delete(':id')
+  @RequirePermissions('users.manage')
   remove(@Param('id') id: string) {
     return this.usersService.remove(id);
   }
