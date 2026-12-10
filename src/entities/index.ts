@@ -31,4 +31,6 @@ export * from './uom.entity';
 export * from './user-machine.entity';
 export * from './user.entity';
 export * from './vendor.entity';
-export * from './file-path.entity'; 
+export * from './file-path.entity';
+export * from './proforma-invoice.entity';
+export * from './proforma-invoice-item.entity'; 
