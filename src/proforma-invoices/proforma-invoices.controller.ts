@@ -70,6 +70,15 @@ export class ProformaInvoicesController {
   }
 
   @RequirePermissions('orders.create', 'orders.update')
+  @Post(':id/reopen')
+  reopen(
+    @Param('id') id: string,
+    @Body() body?: { status?: 'Draft' | 'Sent' },
+  ) {
+    return this.proformaInvoicesService.reopen(id, body?.status || 'Draft');
+  }
+
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/convert-to-order')
   convertToOrder(@Param('id') id: string) {
     return this.proformaInvoicesService.convertToOrder(id);

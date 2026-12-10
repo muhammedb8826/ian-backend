@@ -264,11 +264,20 @@ export class OrdersService {
           baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
           // Prefer explicit quoted sales (proforma convert / price override)
-          // over a live price-list recalculation.
-          sales:
-            item.sales != null && item.sales !== undefined
-              ? parseFloat(item.sales.toString())
-              : salesResult.sales || 0,
+          // over a live price-list recalculation. Fall back to totalAmount /
+          // unitPrice so converted orders never land with zero revenue.
+          sales: (() => {
+            const quotedSales =
+              item.sales != null ? parseFloat(item.sales.toString()) : NaN;
+            if (Number.isFinite(quotedSales) && quotedSales > 0) {
+              return quotedSales;
+            }
+            const fromTotal = parseFloat((item.totalAmount || 0).toString());
+            if (Number.isFinite(fromTotal) && fromTotal > 0) return fromTotal;
+            const fromUnit = parseFloat((item.unitPrice || 0).toString());
+            if (Number.isFinite(fromUnit) && fromUnit > 0) return fromUnit;
+            return salesResult.sales || 0;
+          })(),
         });
       }));
 

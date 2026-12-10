@@ -14,9 +14,11 @@ import { CreateProformaInvoiceItemDto } from './dto/create-proforma-invoice-item
 import { OrdersService } from 'src/orders/orders.service';
 import { CreateOrderDto } from 'src/orders/dto/create-order.dto';
 
-const EDITABLE_STATUSES = new Set(['Draft', 'Sent']);
+/** Draft / Sent / Rejected can be revised. Accepted locks commercial terms. */
+const EDITABLE_STATUSES = new Set(['Draft', 'Sent', 'Rejected']);
 const ACCEPTABLE_STATUSES = new Set(['Draft', 'Sent']);
 const CONVERTIBLE_STATUSES = new Set(['Accepted']);
+const TERMINAL_STATUSES = new Set(['Converted']);
 const PRICE_EPSILON = 0.0001;
 
 @Injectable()
@@ -46,12 +48,57 @@ export class ProformaInvoicesService {
     ];
   }
 
+  private assertEditable(proforma: ProformaInvoice) {
+    if (TERMINAL_STATUSES.has(proforma.status)) {
+      throw new BadRequestException(
+        `Proforma in status "${proforma.status}" cannot be edited`,
+      );
+    }
+    if (!EDITABLE_STATUSES.has(proforma.status)) {
+      throw new BadRequestException(
+        `Proforma in status "${proforma.status}" cannot be edited. Reopen it to Draft first.`,
+      );
+    }
+  }
+
+  /**
+   * Prices stay editable while Draft/Sent/Rejected.
+   * Only Accepted (pricesLocked) freezes commercial terms until conversion.
+   */
   private assertPricesEditable(proforma: ProformaInvoice) {
-    if (proforma.pricesLocked || !EDITABLE_STATUSES.has(proforma.status)) {
+    this.assertEditable(proforma);
+    if (proforma.status === 'Accepted' || proforma.pricesLocked) {
       throw new BadRequestException(
         'Prices are locked on this proforma and cannot be changed',
       );
     }
+  }
+
+  /**
+   * Resolve line commercial amount for conversion.
+   * Prefer totalAmount; if missing, use unitPrice (legacy rows store line total
+   * there) or unitPrice × quantity when both look like a true unit × qty.
+   */
+  private resolveLineAmount(item: {
+    totalAmount?: number | string | null;
+    unitPrice?: number | string | null;
+    quantity?: number | string | null;
+  }): number {
+    const total = parseFloat((item.totalAmount ?? 0).toString());
+    if (Number.isFinite(total) && total > 0) return total;
+
+    const unit = parseFloat((item.unitPrice ?? 0).toString());
+    const qty = parseFloat((item.quantity ?? 0).toString());
+    if (Number.isFinite(unit) && unit > 0) {
+      if (Number.isFinite(qty) && qty > 1) {
+        // Ambiguous legacy: if totalAmount was never stored, treat unitPrice as
+        // true unit price when qty > 1.
+        return parseFloat((unit * qty).toFixed(4));
+      }
+      return unit;
+    }
+
+    return 0;
   }
 
   private isOverridden(quoted: number, list: number) {
@@ -253,11 +300,7 @@ export class ProformaInvoicesService {
 
   async update(id: string, dto: UpdateProformaInvoiceDto) {
     const existing = await this.findOne(id);
-    if (!EDITABLE_STATUSES.has(existing.status)) {
-      throw new BadRequestException(
-        `Proforma in status "${existing.status}" cannot be edited`,
-      );
-    }
+    this.assertEditable(existing);
 
     if (dto.items) {
       this.assertPricesEditable(existing);
@@ -271,7 +314,6 @@ export class ProformaInvoicesService {
     try {
       existing.series = dto.series ?? existing.series;
       existing.customerId = dto.customerId ?? existing.customerId;
-      existing.status = dto.status ?? existing.status;
       existing.issueDate = dto.issueDate
         ? new Date(dto.issueDate)
         : existing.issueDate;
@@ -302,6 +344,20 @@ export class ProformaInvoicesService {
         dto.salesPartnersId ||
         dto.salesPartner?.id ||
         existing.salesPartnersId;
+
+      // Revising a rejected quote returns it to Draft (or Sent if requested)
+      if (existing.status === 'Rejected') {
+        const next =
+          dto.status === 'Sent' || dto.status === 'Draft' ? dto.status : 'Draft';
+        existing.status = next;
+        existing.pricesLocked = false;
+        existing.pricesLockedAt = null;
+      } else if (dto.status && EDITABLE_STATUSES.has(dto.status)) {
+        // Allow Draft ↔ Sent while still editable
+        if (dto.status === 'Draft' || dto.status === 'Sent') {
+          existing.status = dto.status;
+        }
+      }
 
       await queryRunner.manager.save(ProformaInvoice, existing);
 
@@ -334,10 +390,14 @@ export class ProformaInvoicesService {
 
   async markSent(id: string) {
     const existing = await this.findOne(id);
-    if (existing.status !== 'Draft') {
-      throw new BadRequestException('Only draft proformas can be marked as Sent');
+    if (existing.status !== 'Draft' && existing.status !== 'Rejected') {
+      throw new BadRequestException(
+        'Only Draft or Rejected proformas can be marked as Sent',
+      );
     }
     existing.status = 'Sent';
+    existing.pricesLocked = false;
+    existing.pricesLockedAt = null;
     await this.proformaRepository.save(existing);
     return this.findOne(id);
   }
@@ -374,6 +434,31 @@ export class ProformaInvoicesService {
       );
     }
     existing.status = 'Rejected';
+    // Keep commercial terms unlocked so the quote can be revised
+    existing.pricesLocked = false;
+    existing.pricesLockedAt = null;
+    existing.acceptedAt = null;
+    await this.proformaRepository.save(existing);
+    return this.findOne(id);
+  }
+
+  /**
+   * Reopen a rejected proforma for revision (industry standard: revise → Draft/Sent).
+   */
+  async reopen(id: string, targetStatus: 'Draft' | 'Sent' = 'Draft') {
+    const existing = await this.findOne(id);
+    if (existing.status !== 'Rejected') {
+      throw new BadRequestException(
+        'Only rejected proformas can be reopened for revision',
+      );
+    }
+    if (targetStatus !== 'Draft' && targetStatus !== 'Sent') {
+      throw new BadRequestException('Reopen target must be Draft or Sent');
+    }
+    existing.status = targetStatus;
+    existing.pricesLocked = false;
+    existing.pricesLockedAt = null;
+    existing.acceptedAt = null;
     await this.proformaRepository.save(existing);
     return this.findOne(id);
   }
@@ -398,6 +483,46 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Proforma has no items to convert');
     }
 
+    const lineAmounts = proforma.items.map((item) => this.resolveLineAmount(item));
+    const computedTotal = lineAmounts.reduce((sum, amount) => sum + amount, 0);
+    if (computedTotal <= 0) {
+      throw new BadRequestException(
+        'Cannot convert a proforma with zero line totals. Edit prices before accepting.',
+      );
+    }
+
+    const headerTotal =
+      parseFloat((proforma.totalAmount || 0).toString()) > 0
+        ? parseFloat(proforma.totalAmount.toString())
+        : computedTotal;
+    const headerTax =
+      parseFloat((proforma.tax || 0).toString()) > 0
+        ? parseFloat(proforma.tax.toString())
+        : parseFloat((headerTotal * 0.15).toFixed(2));
+    const headerGrand =
+      parseFloat((proforma.grandTotal || 0).toString()) > 0
+        ? parseFloat(proforma.grandTotal.toString())
+        : parseFloat((headerTotal + headerTax).toFixed(2));
+    const headerQty =
+      parseFloat((proforma.totalQuantity || 0).toString()) > 0
+        ? parseFloat(proforma.totalQuantity.toString())
+        : proforma.items.reduce(
+            (sum, item) => sum + (parseFloat((item.quantity || 0).toString()) || 0),
+            0,
+          );
+
+    // Persist corrected header on the proforma when it was missing/zero
+    if (
+      !(parseFloat((proforma.totalAmount || 0).toString()) > 0) ||
+      !(parseFloat((proforma.grandTotal || 0).toString()) > 0)
+    ) {
+      proforma.totalAmount = headerTotal;
+      proforma.tax = headerTax;
+      proforma.grandTotal = headerGrand;
+      proforma.totalQuantity = headerQty;
+      await this.proformaRepository.save(proforma);
+    }
+
     const createOrderDto: CreateOrderDto = {
       series: proforma.series,
       customerId: proforma.customerId,
@@ -405,10 +530,10 @@ export class ProformaInvoicesService {
       orderDate: new Date(),
       orderSource: proforma.orderSource || 'Proforma',
       deliveryDate: proforma.deliveryDate || new Date(),
-      totalAmount: proforma.totalAmount,
-      tax: proforma.tax,
-      grandTotal: proforma.grandTotal,
-      totalQuantity: proforma.totalQuantity,
+      totalAmount: headerTotal,
+      tax: headerTax,
+      grandTotal: headerGrand,
+      totalQuantity: headerQty,
       internalNote: proforma.internalNote,
       fileNames: proforma.fileNames || [],
       adminApproval: false,
@@ -416,7 +541,7 @@ export class ProformaInvoicesService {
       salesPartner: proforma.salesPartnersId
         ? ({ id: proforma.salesPartnersId } as any)
         : undefined,
-      orderItems: proforma.items.map((item) => {
+      orderItems: proforma.items.map((item, index) => {
         let components;
         try {
           components = item.componentsJson
@@ -425,6 +550,9 @@ export class ProformaInvoicesService {
         } catch {
           components = undefined;
         }
+
+        const lineAmount = lineAmounts[index];
+        const preservedUnit = parseFloat((item.unitPrice || 0).toString());
 
         return {
           id: undefined,
@@ -437,13 +565,13 @@ export class ProformaInvoicesService {
           height: item.height,
           discount: item.discount,
           level: item.level,
-          totalAmount: item.totalAmount,
+          totalAmount: lineAmount,
           adminApproval: false,
           uomId: item.uomId,
           quantity: item.quantity,
-          // Locked quoted commercial amounts — do not reprice from catalog
-          unitPrice: item.unitPrice,
-          sales: item.totalAmount,
+          // Preserve quoted unit price; revenue uses sales/totalAmount
+          unitPrice: preservedUnit > 0 ? preservedUnit : lineAmount,
+          sales: lineAmount,
           description: item.description,
           isDiscounted: item.isDiscounted,
           status: 'Received',
@@ -455,8 +583,8 @@ export class ProformaInvoicesService {
         };
       }),
       paymentTerm: {
-        totalAmount: proforma.grandTotal,
-        remainingAmount: proforma.grandTotal,
+        totalAmount: headerGrand,
+        remainingAmount: headerGrand,
         forcePayment: false,
         transactions: [],
       } as any,
