@@ -9,20 +9,32 @@ import { User } from '../entities/user.entity';
 import { UpdateAccountDto } from './dto/update-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import * as bcrypt from 'bcrypt';
+import { RbacService } from '../rbac/rbac.service';
 
 @Injectable()
 export class AccountService {
   constructor(
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    private rbacService: RbacService,
   ) {}
 
   async getMe(userId: string) {
-    const user = await this.userRepository.findOne({ where: { id: userId } });
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+      relations: ['role'],
+    });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    return this.sanitizeUser(user);
+    const permissions = await this.rbacService.getPermissionCodesForUser(userId);
+    return {
+      ...this.sanitizeUser(user),
+      roleId: user.roleId,
+      roleCode: user.role?.code || user.roles,
+      roleName: user.role?.name || user.roles,
+      permissions,
+    };
   }
 
   async updateMe(userId: string, updateAccountDto: UpdateAccountDto) {

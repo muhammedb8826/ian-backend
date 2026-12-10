@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/commo
 import { PaymentTransactionsService } from './payment-transactions.service';
 import { CreatePaymentTransactionDto } from './dto/create-payment-transaction.dto';
 import { UpdatePaymentTransactionDto } from './dto/update-payment-transaction.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('payment-transactions')
+@RequirePermissions('reports.read', 'expenses.read', 'expenses.manage', 'commissions.read')
 export class PaymentTransactionsController {
   constructor(private readonly paymentTransactionsService: PaymentTransactionsService) {}
 

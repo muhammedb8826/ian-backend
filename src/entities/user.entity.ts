@@ -1,4 +1,13 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToMany, CreateDateColumn, UpdateDateColumn } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  OneToMany,
+  ManyToOne,
+  JoinColumn,
+  CreateDateColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 import { OrderItemNotes } from './order-item-notes.entity';
 import { PurchaseItemNote } from './purchase-item-note.entity';
 import { SalesItemNote } from './sales-item-note.entity';
@@ -6,6 +15,7 @@ import { UserMachine } from './user-machine.entity';
 import { Purchase } from './purchase.entity';
 import { Sale } from './sale.entity';
 import { Role } from '../enums/role.enum';
+import { AppRole } from './app-role.entity';
 
 
 @Entity('user')
@@ -49,8 +59,19 @@ export class User {
   @Column({ nullable: true })
   profile: string;
 
-  @Column({ type: 'enum', enum: Role, default: Role.ADMIN })
+  /** Legacy role code column — kept in sync with `role.code` */
+  @Column({ type: 'enum', enum: Role, default: Role.USER })
   roles: Role;
+
+  @Column({ type: 'uuid', nullable: true })
+  roleId: string | null;
+
+  @ManyToOne(() => AppRole, (role) => role.users, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'roleId' })
+  role: AppRole | null;
 
   @Column()
   confirm_password: string;

@@ -685,37 +685,42 @@ export class OrderItemsService {
         }
       }
 
-      // Check payment verification based on forcePayment setting and status
-      const orderPayment = await this.paymentTermRepository.findOne({
-        where: { orderId: updateOrderItemDto.orderId },
-        relations: ['order'],
-      });
+      // Payment gate (forcePayment only). When forcePayment is off, work can
+      // proceed and payment is expected at delivery.
+      const orderIdForPayment =
+        updateOrderItemDto.orderId || currentOrderItem.orderId;
+      const nextStatus = updateOrderItemDto.status;
+      const statusChanging =
+        nextStatus != null && nextStatus !== currentOrderItem.status;
 
-      if (orderPayment) {
-        console.log('Payment verification:', {
-          orderId: updateOrderItemDto.orderId,
-          newStatus: updateOrderItemDto.status,
-          forcePayment: orderPayment.forcePayment,
-          remainingAmount: orderPayment.remainingAmount,
-          totalAmount: orderPayment.totalAmount
+      if (statusChanging && orderIdForPayment) {
+        const orderPayment = await this.paymentTermRepository.findOne({
+          where: { orderId: orderIdForPayment },
         });
 
-        // Check payment when status changes to "Delivered" - only if forcePayment is true
-        if (updateOrderItemDto.status === 'Delivered' && orderPayment.forcePayment && orderPayment.remainingAmount > 0) {
-          throw new ConflictException(
-            `Payment is not completed. Cannot deliver order with outstanding payment of ${orderPayment.remainingAmount}.`
-          );
-        }
-        
-        // For other status changes, only block if forcePayment is true and payment is not paid at all
-        if (
-          orderPayment.forcePayment &&
-          orderPayment.remainingAmount === orderPayment.totalAmount && // Not paid at all
-          updateOrderItemDto.status !== 'Delivered'
-        ) {
-          throw new ConflictException(
-            `Payment is not completed. Cannot change status to "${updateOrderItemDto.status}" because force payment is enabled and no payment has been made.`
-          );
+        if (orderPayment?.forcePayment) {
+          const paidAmount = Number(orderPayment.totalAmount) || 0;
+          const remainingAmount = Number(orderPayment.remainingAmount) || 0;
+          // payment_terms.totalAmount is the paid sum; unpaid => nothing paid yet.
+          const isUnpaid = paidAmount <= 0 && remainingAmount > 0;
+
+          if (nextStatus === 'Delivered' && remainingAmount > 0) {
+            throw new ConflictException(
+              `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}.`,
+            );
+          }
+
+          // Block workflow start (e.g. Edited) until at least one payment.
+          const allowWithoutPayment = new Set(['Received', 'Rejected']);
+          if (
+            isUnpaid &&
+            nextStatus !== 'Delivered' &&
+            !allowWithoutPayment.has(nextStatus)
+          ) {
+            throw new ConflictException(
+              `Payment is not completed. Cannot change status to "${nextStatus}" because force payment is enabled and no payment has been made.`,
+            );
+          }
         }
       }
 

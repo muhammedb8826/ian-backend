@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/commo
 import { PaymentTermsService } from './payment-terms.service';
 import { CreatePaymentTermDto } from './dto/create-payment-term.dto';
 import { UpdatePaymentTermDto } from './dto/update-payment-term.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('payment-terms')
+@RequirePermissions('reports.read', 'expenses.read', 'expenses.manage', 'commissions.read')
 export class PaymentTermsController {
   constructor(private readonly paymentTermsService: PaymentTermsService) {}
 

@@ -15,13 +15,22 @@ describe('ReportsService', () => {
     return queryBuilder;
   };
 
-  const createService = (orders: unknown[], fixedCosts: unknown[] = []) => {
+  const createExpenseQueryBuilderMock = (expenses: unknown[]) => ({
+    where: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue(expenses),
+  });
+
+  const createService = (orders: unknown[], expenses: unknown[] = []) => {
     const queryBuilder = createQueryBuilderMock(orders);
     const orderRepository = {
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
     };
     const fixedCostRepository = {
-      find: jest.fn().mockResolvedValue(fixedCosts),
+      createQueryBuilder: jest
+        .fn()
+        .mockReturnValue(createExpenseQueryBuilderMock(expenses)),
     };
 
     return {
@@ -257,16 +266,17 @@ describe('ReportsService', () => {
       ],
     };
 
-    const fixedCosts = [
+    const expenses = [
       {
-        id: 'fixed-1',
-        description: 'Rent',
-        monthlyFixedCost: 0,
-        dailyFixedCost: 50,
+        id: 'expense-1',
+        description: 'Emergency repair',
+        amount: 50,
+        expenseDate: '2026-04-12',
+        note: null,
       },
     ];
 
-    const { service } = createService([order], fixedCosts);
+    const { service } = createService([order], expenses);
 
     const defaultReport = await service.getCompanyProfitReport({
       page: 1,

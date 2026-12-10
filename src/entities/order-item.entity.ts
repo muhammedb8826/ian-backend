@@ -7,7 +7,7 @@ import { Service } from './service.entity';
 import { NonStockService } from './non-stock-service.entity';
 import { OrderItemNotes } from './order-item-notes.entity';
 import { OrderItemComponent } from './order-item-component.entity';
-import { OrderItemEvent } from 'src/entities/order-item-event.entity';
+import { OrderItemEvent } from './order-item-event.entity';
 
 @Entity('order_items')
 export class OrderItems {

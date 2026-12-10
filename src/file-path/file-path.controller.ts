@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { FilePathService } from './file-path.service';
 import { CreateFilePathDto } from './dto/create-file-path.dto';
 import { UpdateFilePathDto } from './dto/update-file-path.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('file-path')
+@RequirePermissions('settings.manage')
 export class FilePathController {
   constructor(private readonly filePathService: FilePathService) {}
 

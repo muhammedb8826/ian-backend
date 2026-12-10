@@ -5,7 +5,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import * as entities from './entities';
 
 // Guards
-import { AtGuard } from './common';
+import { AtGuard, PermissionsGuard } from './common';
+import { RbacModule } from './rbac/rbac.module';
 
 // Modules
 import { AuthModule } from './auth/auth.module';
@@ -27,6 +28,8 @@ import { SaleItemNotesModule } from './sale-item-notes/sale-item-notes.module';
 import { OperatorStockModule } from './operator-stock/operator-stock.module';
 import { OrdersModule } from './orders/orders.module';
 import { OrderItemsModule } from './order-items/order-items.module';
+import { ProformaInvoicesModule } from './proforma-invoices/proforma-invoices.module';
+import { SiteSettingsModule } from './site-settings/site-settings.module';
 import { CustomersModule } from './customers/customers.module';
 import { SalesPartnersModule } from './sales-partners/sales-partners.module';
 import { PaymentTermsModule } from './payment-terms/payment-terms.module';
@@ -91,6 +94,7 @@ import configuration from './config/configuration';
     OrderItemsModule,
     OrderItemNotesModule,
     PricingModule,
+    ProformaInvoicesModule,
     PurchaseItemsModule,
     PurchaseItemNotesModule,
     PurchasesModule,
@@ -100,6 +104,7 @@ import configuration from './config/configuration';
     SaleItemNotesModule,
     SalesPartnersModule,
     ServicesModule,
+    SiteSettingsModule,
     UnitCategoryModule,
     UomModule,
     UsersModule,
@@ -109,12 +114,17 @@ import configuration from './config/configuration';
     FixedCostModule,
     FilePathModule,
     NonStockServicesModule,
+    RbacModule,
   ],
   providers: [
-    // Global Guards
+    // Global Guards (order: JWT first, then dynamic permissions)
     {
       provide: APP_GUARD,
       useClass: AtGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionsGuard,
     },
     
     // Shared Services

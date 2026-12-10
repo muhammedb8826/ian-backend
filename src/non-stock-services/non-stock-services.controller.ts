@@ -2,18 +2,18 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { NonStockServicesService } from './non-stock-services.service';
 import { CreateNonStockServiceDto } from './dto/create-non-stock-service.dto';
 import { UpdateNonStockServiceDto } from './dto/update-non-stock-service.dto';
-import { Public } from '../decorators';
-
+import { RequirePermissions } from '../decorators';
 @Controller('non-stock-services')
+@RequirePermissions('items.manage', 'machines.manage', 'services.manage', 'item_bom.manage')
 export class NonStockServicesController {
   constructor(private readonly nonStockServicesService: NonStockServicesService) {}
 
-  @Public()
-  @Post()
+    @Post()
   create(@Body() createNonStockServiceDto: CreateNonStockServiceDto) {
     return this.nonStockServicesService.create(createNonStockServiceDto);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
   findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
     const skip = (page - 1) * limit
@@ -21,13 +21,13 @@ export class NonStockServicesController {
     return this.nonStockServicesService.findAll(skip, take);
   }
 
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('all')
   findAllNonStockServices() {
     return this.nonStockServicesService.findAllNonStockServices();
   }
 
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.nonStockServicesService.findOne(id);
@@ -38,8 +38,7 @@ export class NonStockServicesController {
     return this.nonStockServicesService.update(id, updateNonStockServiceDto);
   }
 
-  @Public()
-  @Delete(':id')
+    @Delete(':id')
   remove(@Param('id') id: string) {
     return this.nonStockServicesService.remove(id);
   }

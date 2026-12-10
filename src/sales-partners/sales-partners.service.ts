@@ -47,19 +47,26 @@ export class SalesPartnersService {
     return await this.salesPartnerRepository.save(salesPartner);
   }
 
-  async findAll(skip: number, take: number) {
-    const [salesPartners, total] = await this.salesPartnerRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.salesPartnerRepository
+      .createQueryBuilder('partner')
+      .orderBy('partner.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
 
-    return {
-      salesPartners,
-      total
-    };
+    if (search?.trim()) {
+      queryBuilder.andWhere(
+        `(LOWER(partner.fullName) LIKE LOWER(:search)
+          OR LOWER(partner.email) LIKE LOWER(:search)
+          OR LOWER(partner.phone) LIKE LOWER(:search)
+          OR LOWER(COALESCE(partner.company, '')) LIKE LOWER(:search)
+          OR LOWER(COALESCE(partner.address, '')) LIKE LOWER(:search))`,
+        { search: `%${search.trim()}%` },
+      );
+    }
+
+    const [salesPartners, total] = await queryBuilder.getManyAndCount();
+    return { salesPartners, total };
   }
 
   async findAllSalesPartners(search?: string) {

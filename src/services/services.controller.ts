@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { ServicesService } from './services.service';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('services')
+@RequirePermissions('items.manage', 'machines.manage', 'services.manage', 'item_bom.manage')
 export class ServicesController {
   constructor(private readonly servicesService: ServicesService) {}
 
@@ -12,6 +13,7 @@ export class ServicesController {
     return this.servicesService.create(createServiceDto);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
   findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
     const skip = (page - 1) * limit
@@ -19,11 +21,13 @@ export class ServicesController {
     return this.servicesService.findAll(skip, take);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('all')
   findAllServices() {
     return this.servicesService.findAllServices();
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.servicesService.findOne(id);

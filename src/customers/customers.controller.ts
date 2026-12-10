@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { CustomersService } from './customers.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('customers')
+@RequirePermissions('customers.read', 'customers.manage', 'proformas.read')
 export class CustomersController {
   constructor(private readonly customersService: CustomersService) {}
 
@@ -13,10 +14,14 @@ export class CustomersController {
   }
 
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
-    const skip = (page - 1) * limit
-    const take = limit
-    return this.customersService.findAll(skip, take);
+  findAll(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+    @Query('search') search?: string,
+  ) {
+    const skip = (page - 1) * limit;
+    const take = limit;
+    return this.customersService.findAll(skip, take, search);
   }
 
 @Get('all')

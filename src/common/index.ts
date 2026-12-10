@@ -1,6 +1,7 @@
 export * from './at.guard'
 export * from './rt.guard'
 export * from './roles.guard'
+export * from './permissions.guard'
 export * from './response.types'
 export * from './response.interceptor'
 export * from './exception.filter'

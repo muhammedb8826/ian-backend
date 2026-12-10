@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { PurchaseItemsService } from './purchase-items.service';
 import { CreatePurchaseItemDto } from './dto/create-purchase-item.dto';
 import { UpdatePurchaseItemDto } from './dto/update-purchase-item.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('purchase-items')
+@RequirePermissions('purchases.read', 'purchases.create', 'purchases.update')
 export class PurchaseItemsController {
   constructor(private readonly purchaseItemsService: PurchaseItemsService) {}
 

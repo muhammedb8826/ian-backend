@@ -2,8 +2,9 @@ import { BadRequestException, Body, Controller, Post, UploadedFile, UseIntercept
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
-
+import { RequirePermissions } from '../decorators';
 @Controller('file')
+@RequirePermissions('orders.read')
 export class FileController {
     @Post('upload')
     @UseInterceptors(FileInterceptor('file', { // 'file' should match the name attribute in the form

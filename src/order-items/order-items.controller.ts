@@ -5,8 +5,9 @@ import { UpdateOrderItemDto } from './dto/update-order-item.dto';
 import { RecordProductionDto } from './dto/record-production.dto';
 import { RecordPrintDto } from './dto/record-print.dto';
 import { RecordStepQuantityDto } from './dto/record-step-quantity.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('order-items')
+@RequirePermissions('orders.read')
 export class OrderItemsController {
   constructor(private readonly orderItemsService: OrderItemsService) {}
 

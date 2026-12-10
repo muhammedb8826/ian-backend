@@ -34,17 +34,19 @@ interface ReportRange {
 interface FixedCostLine {
   id: string;
   description: string;
-  monthlyFixedCost: number;
-  dailyFixedCost: number;
-  effectiveDailyFixedCost: number;
+  amount: number;
+  expenseDate: string;
+  note: string | null;
   periodCost: number;
 }
 
 interface FixedCostSummary {
   items: FixedCostLine[];
+  /** Kept for API compatibility; average daily expense across report days. */
   totalDailyFixedCost: number;
   totalPeriodFixedCost: number;
   reportDays: number;
+  expensesByDay: Map<string, number>;
 }
 
 interface OrderItemAggregate {
@@ -110,15 +112,13 @@ export class ReportsService {
   async getCompanyProfitReport(query: CompanyProfitReportRequest) {
     const filters = this.normalizeFilters(query);
 
+    // Keep joins lean — component trees made this report hang under load.
     const queryBuilder = this.orderRepository
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')
       .leftJoinAndSelect('order.salesPartner', 'salesPartner')
       .leftJoinAndSelect('order.orderItems', 'orderItems')
       .leftJoinAndSelect('orderItems.item', 'item')
-      .leftJoinAndSelect('orderItems.components', 'orderItemComponents')
-      .leftJoinAndSelect('orderItemComponents.item', 'orderItemComponentItem')
-      .leftJoinAndSelect('orderItemComponents.uom', 'orderItemComponentUom')
       .leftJoinAndSelect('orderItems.service', 'service')
       .leftJoinAndSelect('orderItems.nonStockService', 'nonStockService')
       .leftJoinAndSelect('orderItems.pricing', 'pricing')
@@ -131,7 +131,7 @@ export class ReportsService {
 
     const orders = await queryBuilder.getMany();
     const reportRange = this.resolveReportRange(orders, filters.explicitRange);
-    const fixedCostSummary = await this.buildFixedCostSummary(reportRange?.days ?? 0);
+    const fixedCostSummary = await this.buildExpenseSummary(reportRange);
     const ordersPerDay = this.countOrdersPerDay(orders);
 
     const orderRows = orders
@@ -140,7 +140,7 @@ export class ReportsService {
           order,
           filters.items,
           ordersPerDay,
-          fixedCostSummary.totalDailyFixedCost,
+          fixedCostSummary.expensesByDay,
           filters.includeFixedCostAllocation,
         ),
       )
@@ -159,7 +159,7 @@ export class ReportsService {
     const dailyBreakdown = this.buildDailyBreakdown(
       orderRows,
       reportRange,
-      fixedCostSummary.totalDailyFixedCost,
+      fixedCostSummary.expensesByDay,
     );
 
     const totalItems = orderRows.length;
@@ -188,11 +188,16 @@ export class ReportsService {
         commission:
           'Commission expense is recognized from commission.totalAmount and falls back to recorded commission transactions when totalAmount is missing.',
         fixedCost:
-          'Daily fixed cost is reported separately from order contribution profit. Per-order allocation is optional and only included when includeFixedCostAllocation=true.',
+          'Only manually recorded expenses in the selected period are deducted. Nothing is auto-charged. Per-order allocation is optional and only included when includeFixedCostAllocation=true.',
         revenue:
           'Revenue is taken from invoiced order totals before tax and falls back to order item invoice amounts for filtered item views.',
       },
-      fixedCosts: fixedCostSummary,
+      fixedCosts: {
+        items: fixedCostSummary.items,
+        totalDailyFixedCost: fixedCostSummary.totalDailyFixedCost,
+        totalPeriodFixedCost: fixedCostSummary.totalPeriodFixedCost,
+        reportDays: fixedCostSummary.reportDays,
+      },
       summary,
       dailyBreakdown,
       orders: paginatedRows,
@@ -215,8 +220,9 @@ export class ReportsService {
       throw new BadRequestException('page must be a positive integer');
     }
 
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-      throw new BadRequestException('limit must be between 1 and 200');
+    // Allow large limits for export/print-all (UI caps page sizes separately).
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10000) {
+      throw new BadRequestException('limit must be between 1 and 10000');
     }
 
     const search = query.search?.trim() || undefined;
@@ -375,50 +381,59 @@ export class ReportsService {
     };
   }
 
-  private async buildFixedCostSummary(reportDays: number): Promise<FixedCostSummary> {
-    const fixedCosts = await this.fixedCostRepository.find();
+  private async buildExpenseSummary(
+    reportRange?: ReportRange,
+  ): Promise<FixedCostSummary> {
+    const reportDays = reportRange?.days ?? 0;
+    const expensesByDay = new Map<string, number>();
 
-    const items = fixedCosts
-      .map((fixedCost) => {
-        const effectiveDailyFixedCost = this.getEffectiveDailyFixedCost(fixedCost);
+    if (!reportRange) {
+      return {
+        items: [],
+        totalDailyFixedCost: 0,
+        totalPeriodFixedCost: 0,
+        reportDays: 0,
+        expensesByDay,
+      };
+    }
 
-        return {
-          id: fixedCost.id,
-          description: fixedCost.description,
-          monthlyFixedCost: this.toNumber(fixedCost.monthlyFixedCost),
-          dailyFixedCost: this.toNumber(fixedCost.dailyFixedCost),
-          effectiveDailyFixedCost,
-          periodCost: effectiveDailyFixedCost * reportDays,
-        };
+    const expenses = await this.fixedCostRepository
+      .createQueryBuilder('expense')
+      .where('expense.expenseDate BETWEEN :startDate AND :endDate', {
+        startDate: reportRange.startDate,
+        endDate: reportRange.endDate,
       })
-      .sort((left, right) => left.description.localeCompare(right.description));
+      .orderBy('expense.expenseDate', 'DESC')
+      .addOrderBy('expense.createdAt', 'DESC')
+      .getMany();
 
-    const totalDailyFixedCost = items.reduce(
-      (sum, fixedCost) => sum + fixedCost.effectiveDailyFixedCost,
+    const items = expenses.map((expense) => {
+      const amount = this.toNumber(expense.amount);
+      const expenseDate = this.formatDateKey(expense.expenseDate);
+      expensesByDay.set(expenseDate, (expensesByDay.get(expenseDate) ?? 0) + amount);
+
+      return {
+        id: expense.id,
+        description: expense.description,
+        amount,
+        expenseDate,
+        note: expense.note ?? null,
+        periodCost: amount,
+      };
+    });
+
+    const totalPeriodFixedCost = items.reduce(
+      (sum, expense) => sum + expense.periodCost,
       0,
     );
 
     return {
       items,
-      totalDailyFixedCost,
-      totalPeriodFixedCost: totalDailyFixedCost * reportDays,
+      totalDailyFixedCost: reportDays > 0 ? totalPeriodFixedCost / reportDays : 0,
+      totalPeriodFixedCost,
       reportDays,
+      expensesByDay,
     };
-  }
-
-  private getEffectiveDailyFixedCost(fixedCost: FixedCost): number {
-    const dailyFixedCost = this.toNumber(fixedCost.dailyFixedCost);
-    const monthlyFixedCost = this.toNumber(fixedCost.monthlyFixedCost);
-
-    if (dailyFixedCost > 0) {
-      return dailyFixedCost;
-    }
-
-    if (monthlyFixedCost > 0) {
-      return monthlyFixedCost / 30;
-    }
-
-    return 0;
   }
 
   private countOrdersPerDay(orders: Order[]): Map<string, number> {
@@ -436,7 +451,7 @@ export class ReportsService {
     order: Order,
     itemFilters: string[],
     ordersPerDay: Map<string, number>,
-    totalDailyFixedCost: number,
+    expensesByDay: Map<string, number>,
     includeFixedCostAllocation: boolean,
   ): OrderReportRow | null {
     const allItems = order.orderItems ?? [];
@@ -467,8 +482,9 @@ export class ReportsService {
 
     const orderDate = this.formatDateKey(order.orderDate);
     const ordersOnDate = ordersPerDay.get(orderDate) ?? 1;
+    const expensesForDay = expensesByDay.get(orderDate) ?? 0;
     const fixedCostAllocation =
-      ordersOnDate > 0 ? (totalDailyFixedCost / ordersOnDate) * scopeShare : 0;
+      ordersOnDate > 0 ? (expensesForDay / ordersOnDate) * scopeShare : 0;
     const netProfitAfterFixedCost = contributionProfit - fixedCostAllocation;
 
     return {
@@ -582,6 +598,12 @@ export class ReportsService {
   }
 
   private getOrderItemCost(orderItem: OrderItems): number {
+    // Prefer the stored line cost (already includes BOM when saved).
+    const storedCost = this.toNumber(orderItem.totalCost);
+    if (storedCost > 0) {
+      return storedCost;
+    }
+
     const componentsCost = (orderItem.components ?? []).reduce(
       (sum, component) => sum + this.toNumber(component.totalCost),
       0,
@@ -607,7 +629,7 @@ export class ReportsService {
       return unit * costPrice;
     }
 
-    return this.toNumber(orderItem.totalCost);
+    return storedCost;
   }
 
   private getScopeShare(
@@ -705,7 +727,7 @@ export class ReportsService {
   private buildDailyBreakdown(
     orderRows: OrderReportRow[],
     reportRange: ReportRange | undefined,
-    totalDailyFixedCost: number,
+    expensesByDay: Map<string, number>,
   ): DailyBreakdownRow[] {
     if (!reportRange) {
       return [];
@@ -717,6 +739,7 @@ export class ReportsService {
 
     while (currentDate.getTime() <= endDate.getTime()) {
       const dateKey = this.formatDateKey(currentDate);
+      const expensesForDay = expensesByDay.get(dateKey) ?? 0;
       breakdownByDate.set(dateKey, {
         date: dateKey,
         ordersCount: 0,
@@ -728,10 +751,10 @@ export class ReportsService {
         totalCommission: 0,
         contributionProfit: 0,
         allocatedFixedCost: undefined,
-        fixedCostForDay: totalDailyFixedCost,
-        unallocatedFixedCost: totalDailyFixedCost,
-        netProfitAfterFixedCost: -totalDailyFixedCost,
-        companyNetProfitLoss: -totalDailyFixedCost,
+        fixedCostForDay: expensesForDay,
+        unallocatedFixedCost: expensesForDay,
+        netProfitAfterFixedCost: -expensesForDay,
+        companyNetProfitLoss: -expensesForDay,
       });
 
       currentDate.setUTCDate(currentDate.getUTCDate() + 1);
@@ -885,7 +908,11 @@ export class ReportsService {
     return Math.floor((end.getTime() - start.getTime()) / millisecondsPerDay) + 1;
   }
 
-  private formatDateKey(value: Date): string {
+  private formatDateKey(value: Date | string): string {
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+      return value.slice(0, 10);
+    }
+
     return new Date(value).toISOString().slice(0, 10);
   }
 

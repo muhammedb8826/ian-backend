@@ -1,52 +1,50 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { Customer } from 'src/entities/customer.entity';
+import { CustomerType } from 'src/enums/customer-type.enum';
 
 @Injectable()
 export class CustomersService {
   constructor(
     @InjectRepository(Customer)
-    private customerRepository: Repository<Customer>
+    private customerRepository: Repository<Customer>,
   ) {}
 
   async create(createCustomerDto: CreateCustomerDto) {
-    // Check for existing customer by phone number
+    const payload = this.normalizeCustomerPayload(createCustomerDto);
+
     const existingCustomerByPhone = await this.customerRepository.findOne({
-      where: {
-        phone: createCustomerDto.phone,
-      },
+      where: { phone: payload.phone },
     });
 
     if (existingCustomerByPhone) {
-      throw new ConflictException('Customer with this phone number already exists');
+      throw new ConflictException(
+        'Customer with this phone number already exists',
+      );
     }
 
-    // Email is now optional and not unique, so no need to check for duplicates
-
-    const customer = this.customerRepository.create({
-      fullName: createCustomerDto.fullName,
-      address: createCustomerDto.address,
-      email: createCustomerDto.email,
-      phone: createCustomerDto.phone,
-      company: createCustomerDto.company,
-      description: createCustomerDto.description
-    });
-
+    const customer = this.customerRepository.create(payload);
     return await this.customerRepository.save(customer);
   }
 
-  async findAll(skip: number, take: number) {
-    const [customers, total] = await this.customerRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
-    });
+  async findAll(skip: number, take: number, search?: string) {
+    const queryBuilder = this.customerRepository
+      .createQueryBuilder('customer')
+      .orderBy('customer.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
 
+    this.applySearch(queryBuilder, search);
+
+    const [customers, total] = await queryBuilder.getManyAndCount();
     return { customers, total };
   }
 
@@ -55,25 +53,20 @@ export class CustomersService {
       .createQueryBuilder('customer')
       .orderBy('customer.createdAt', 'DESC');
 
-    if (search) {
-      queryBuilder.where(
-        '(LOWER(customer.fullName) LIKE LOWER(:search) OR LOWER(customer.email) LIKE LOWER(:search) OR LOWER(customer.phone) LIKE LOWER(:search))',
-        { search: `%${search}%` }
-      );
-    }
+    this.applySearch(queryBuilder, search);
 
     return queryBuilder.getMany();
   }
 
   async findOne(id: string) {
     const customer = await this.customerRepository.findOne({
-      where: { id }
+      where: { id },
     });
-    
+
     if (!customer) {
       throw new NotFoundException(`Customer with ID ${id} not found`);
     }
-    
+
     return customer;
   }
 
@@ -82,21 +75,48 @@ export class CustomersService {
     if (!customer) {
       throw new NotFoundException(`Customer with ID ${id} not found`);
     }
-    
-    // Check for existing customer by phone number
-    const existingCustomerByPhone = await this.customerRepository.findOne({
-      where: {
-        phone: updateCustomerDto.phone,
-      },
-    });
 
-    if (existingCustomerByPhone && existingCustomerByPhone.id !== id) {
-      throw new ConflictException('Customer with this phone number already exists');
+    const merged = {
+      customerType: updateCustomerDto.customerType ?? customer.customerType,
+      fullName: updateCustomerDto.fullName ?? customer.fullName,
+      email:
+        updateCustomerDto.email !== undefined
+          ? updateCustomerDto.email
+          : customer.email,
+      phone: updateCustomerDto.phone ?? customer.phone,
+      company:
+        updateCustomerDto.company !== undefined
+          ? updateCustomerDto.company
+          : customer.company,
+      tin:
+        updateCustomerDto.tin !== undefined
+          ? updateCustomerDto.tin
+          : customer.tin,
+      address:
+        updateCustomerDto.address !== undefined
+          ? updateCustomerDto.address
+          : customer.address,
+      description:
+        updateCustomerDto.description !== undefined
+          ? updateCustomerDto.description
+          : customer.description,
+    };
+
+    const payload = this.normalizeCustomerPayload(merged);
+
+    if (payload.phone !== customer.phone) {
+      const existingCustomerByPhone = await this.customerRepository.findOne({
+        where: { phone: payload.phone },
+      });
+
+      if (existingCustomerByPhone && existingCustomerByPhone.id !== id) {
+        throw new ConflictException(
+          'Customer with this phone number already exists',
+        );
+      }
     }
 
-    // Email is now optional and not unique, so no need to check for duplicates
-
-    await this.customerRepository.update(id, updateCustomerDto);
+    await this.customerRepository.update(id, payload);
     return this.customerRepository.findOne({ where: { id } });
   }
 
@@ -106,5 +126,85 @@ export class CustomersService {
       throw new NotFoundException(`Customer with ID ${id} not found`);
     }
     return this.customerRepository.remove(customer);
+  }
+
+  private applySearch(
+    queryBuilder: ReturnType<Repository<Customer>['createQueryBuilder']>,
+    search?: string,
+  ) {
+    if (!search?.trim()) {
+      return;
+    }
+
+    queryBuilder.andWhere(
+      `(
+        LOWER(customer.fullName) LIKE LOWER(:search)
+        OR LOWER(IFNULL(customer.email, '')) LIKE LOWER(:search)
+        OR LOWER(customer.phone) LIKE LOWER(:search)
+        OR LOWER(IFNULL(customer.company, '')) LIKE LOWER(:search)
+        OR LOWER(IFNULL(customer.tin, '')) LIKE LOWER(:search)
+      )`,
+      { search: `%${search.trim()}%` },
+    );
+  }
+
+  private normalizeCustomerPayload(input: {
+    customerType?: CustomerType;
+    fullName: string;
+    email?: string | null;
+    phone: string;
+    company?: string | null;
+    tin?: string | null;
+    address?: string | null;
+    description?: string | null;
+  }) {
+    const customerType = input.customerType ?? CustomerType.WALK_IN;
+    const fullName = input.fullName?.trim();
+    const phone = input.phone?.trim();
+
+    if (!fullName) {
+      throw new BadRequestException('Full name is required');
+    }
+
+    if (!phone) {
+      throw new BadRequestException('Phone number is required');
+    }
+
+    const email = input.email?.trim() || null;
+    // Legacy schema has address as NOT NULL — use empty string when omitted.
+    const address = input.address?.trim() || '';
+    const description = input.description?.trim() || null;
+
+    if (customerType === CustomerType.COMPANY) {
+      const company = input.company?.trim();
+      if (!company) {
+        throw new BadRequestException(
+          'Company name is required for company customers',
+        );
+      }
+
+      return {
+        customerType,
+        fullName,
+        phone,
+        email,
+        company,
+        tin: input.tin?.trim() || null,
+        address,
+        description,
+      };
+    }
+
+    // Walk-in: company / TIN are not used.
+    return {
+      customerType: CustomerType.WALK_IN,
+      fullName,
+      phone,
+      email,
+      company: null,
+      tin: null,
+      address,
+      description,
+    };
   }
 }

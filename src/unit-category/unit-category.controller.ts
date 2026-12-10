@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { UnitCategoryService } from './unit-category.service';
 import { CreateUnitCategoryDto } from './dto/create-unit-category.dto';
 import { UpdateUnitCategoryDto } from './dto/update-unit-category.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('unit-category')
+@RequirePermissions('items.manage', 'machines.manage', 'services.manage', 'item_bom.manage')
 export class UnitCategoryController {
   constructor(private readonly unitCategoryService: UnitCategoryService) {}
 
@@ -12,6 +13,7 @@ export class UnitCategoryController {
     return this.unitCategoryService.create(createUnitCategoryDto);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
   findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
     const skip = (page - 1) * limit
@@ -19,11 +21,13 @@ export class UnitCategoryController {
     return this.unitCategoryService.findAll(skip, take);
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('all')
   findAllUnitCategory() {
     return this.unitCategoryService.findAllUnitCategory();
   }
 
+  @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.unitCategoryService.findOne(id);

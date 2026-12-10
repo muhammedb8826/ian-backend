@@ -1,9 +1,9 @@
 import { AssignMachineDto } from './dto/AssignMachineDto.dto';
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { UserMachineService } from './user-machine.service';
-
-
+import { RequirePermissions } from '../decorators';
 @Controller('user-machine')
+@RequirePermissions('settings.manage')
 export class UserMachineController {
     constructor(private readonly userMachineService: UserMachineService) {}
     @Post()

@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/commo
 import { SaleItemNotesService } from './sale-item-notes.service';
 import { CreateSaleItemNoteDto } from './dto/create-sale-item-note.dto';
 import { UpdateSaleItemNoteDto } from './dto/update-sale-item-note.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('sale-item-notes')
+@RequirePermissions('store_requests.read', 'store_requests.manage', 'operator_stock.read', 'operator_stock.manage', 'stock.read')
 export class SaleItemNotesController {
   constructor(private readonly saleItemNotesService: SaleItemNotesService) {}
 

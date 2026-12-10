@@ -36,5 +36,6 @@ import { BomModule } from 'src/bom/bom.module';
   ],
   controllers: [OrdersController],
   providers: [OrdersService],
+  exports: [OrdersService],
 })
 export class OrdersModule {}

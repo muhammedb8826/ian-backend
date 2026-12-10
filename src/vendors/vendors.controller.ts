@@ -2,8 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { VendorsService } from './vendors.service';
 import { CreateVendorDto } from './dto/create-vendor.dto';
 import { UpdateVendorDto } from './dto/update-vendor.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('vendors')
+@RequirePermissions('purchases.read', 'purchases.create', 'purchases.update')
 export class VendorsController {
   constructor(private readonly vendorsService: VendorsService) {}
 
@@ -13,10 +14,14 @@ export class VendorsController {
   }
 
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
-    const skip = (page - 1) * limit
-    const take = limit
-    return this.vendorsService.findAll(skip, take);
+  findAll(
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 10,
+    @Query('search') search?: string,
+  ) {
+    const skip = (page - 1) * limit;
+    const take = limit;
+    return this.vendorsService.findAll(skip, take, search);
   }
 
   @Get('all')

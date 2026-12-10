@@ -85,19 +85,54 @@ export class SalesService {
     }
   }
 
-  async findAll(skip: number, take: number) {
-    const [sales, total] = await this.saleRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      },
-      relations: ['saleItems', 'operator'],
-    });
+  async findAll(
+    skip: number,
+    take: number,
+    filters?: {
+      search?: string;
+      startDate?: string;
+      endDate?: string;
+      status?: string;
+    },
+  ) {
+    const queryBuilder = this.saleRepository
+      .createQueryBuilder('sale')
+      .leftJoinAndSelect('sale.saleItems', 'saleItems')
+      .leftJoinAndSelect('sale.operator', 'operator')
+      .orderBy('sale.createdAt', 'DESC')
+      .skip(Number(skip))
+      .take(Number(take));
+
+    if (filters?.search?.trim()) {
+      const search = `%${filters.search.trim().toLowerCase()}%`;
+      queryBuilder.andWhere(
+        `(LOWER(sale.series) LIKE :search
+          OR LOWER(COALESCE(sale.reference, '')) LIKE :search
+          OR LOWER(COALESCE(sale.status, '')) LIKE :search
+          OR LOWER(COALESCE(operator.first_name, '')) LIKE :search
+          OR LOWER(COALESCE(operator.last_name, '')) LIKE :search)`,
+        { search },
+      );
+    }
+
+    if (filters?.startDate && filters?.endDate) {
+      queryBuilder.andWhere('sale.orderDate BETWEEN :startDate AND :endDate', {
+        startDate: new Date(filters.startDate),
+        endDate: new Date(filters.endDate),
+      });
+    }
+
+    if (filters?.status?.trim() && filters.status.trim().toLowerCase() !== 'all') {
+      queryBuilder.andWhere('sale.status = :status', {
+        status: filters.status.trim(),
+      });
+    }
+
+    const [sales, total] = await queryBuilder.getManyAndCount();
 
     return {
       sales,
-      total
+      total,
     };
   }
 

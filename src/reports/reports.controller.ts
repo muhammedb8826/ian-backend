@@ -7,8 +7,9 @@ import {
 } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 import { CompanyProfitReportQueryDto } from './dto/company-profit-report-query.dto';
-
+import { RequirePermissions } from '../decorators';
 @Controller('reports')
+@RequirePermissions('reports.read', 'expenses.read', 'expenses.manage', 'commissions.read')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 

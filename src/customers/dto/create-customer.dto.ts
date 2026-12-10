@@ -1,21 +1,46 @@
-import { IsNotEmpty, IsOptional } from "class-validator";
+import {
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  ValidateIf,
+} from 'class-validator';
+import { CustomerType } from '../../enums/customer-type.enum';
 
 export class CreateCustomerDto {
-    @IsNotEmpty()
-    fullName: string;
-    
-    @IsOptional()
-    email?: string;
+  @IsOptional()
+  @IsEnum(CustomerType)
+  customerType?: CustomerType;
 
-    @IsNotEmpty()
-    phone: string;
+  @IsNotEmpty()
+  @IsString()
+  fullName: string;
 
-    @IsOptional()
-    company?: string;
+  @IsOptional()
+  @IsString()
+  email?: string;
 
-    @IsOptional()
-    address?: string;
+  @IsNotEmpty()
+  @IsString()
+  phone: string;
 
-    @IsOptional()
-    description?: string;
+  @ValidateIf(
+    (dto: CreateCustomerDto) =>
+      (dto.customerType ?? CustomerType.WALK_IN) === CustomerType.COMPANY,
+  )
+  @IsNotEmpty({ message: 'Company name is required for company customers' })
+  @IsString()
+  company?: string;
+
+  @IsOptional()
+  @IsString()
+  tin?: string;
+
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
 }

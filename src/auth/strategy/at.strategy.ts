@@ -31,10 +31,16 @@ export class AtStrategy extends PassportStrategy(Strategy, 'jwt') {
         });
         
         if (!user) {
-            throw new UnauthorizedException();
+            throw new UnauthorizedException('User not found');
+        }
+
+        if (!user.is_active) {
+            throw new UnauthorizedException('Account is inactive');
         }
         
         delete user.password;
+        delete user.passwordRT;
+        delete user.confirm_password;
         return user;
     }
 }

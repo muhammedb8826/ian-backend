@@ -2,9 +2,9 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseUUIDPipe
 import { PricingService } from './pricing.service';
 import { CreatePricingDto } from './dto/create-pricing.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
-import { Public } from '../decorators/public.decorator';
-
+import { RequirePermissions } from '../decorators';
 @Controller('pricing')
+@RequirePermissions('settings.manage')
 export class PricingController {
   constructor(private readonly pricingService: PricingService) {}
 
@@ -14,7 +14,7 @@ export class PricingController {
     return this.pricingService.create(createPricingDto);
   }
 
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
   findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
     const skip = (page - 1) * limit
@@ -22,7 +22,7 @@ export class PricingController {
     return this.pricingService.findAll(skip, take);
   }
 
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('all')
   findAllPricing() {
     return this.pricingService.findAllPricing();
@@ -31,7 +31,7 @@ export class PricingController {
   /**
    * Single-level BOM standard cost roll-up (read-only). Must stay above `GET :id` so `standard-cost-preview` is not parsed as an id.
    */
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get('standard-cost-preview')
   standardCostPreview(
     @Query('itemId', new ParseUUIDPipe()) itemId: string,
@@ -45,14 +45,13 @@ export class PricingController {
     return this.pricingService.standardCostPreview(itemId, serviceId, nonStockService);
   }
 
-  @Public()
+    @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.pricingService.findOne(id);
   }
 
-  @Public()
-  @Patch(':id')
+    @Patch(':id')
   update(@Param('id') id: string, @Body() updatePricingDto: UpdatePricingDto) {
     return this.pricingService.update(id, updatePricingDto);
   }

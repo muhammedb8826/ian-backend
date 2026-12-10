@@ -263,7 +263,21 @@ export class OrdersService {
           unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
           baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          sales: salesResult.sales || 0,
+          // Prefer explicit quoted sales (proforma convert / price override)
+          // over a live price-list recalculation. Fall back to totalAmount /
+          // unitPrice so converted orders never land with zero revenue.
+          sales: (() => {
+            const quotedSales =
+              item.sales != null ? parseFloat(item.sales.toString()) : NaN;
+            if (Number.isFinite(quotedSales) && quotedSales > 0) {
+              return quotedSales;
+            }
+            const fromTotal = parseFloat((item.totalAmount || 0).toString());
+            if (Number.isFinite(fromTotal) && fromTotal > 0) return fromTotal;
+            const fromUnit = parseFloat((item.unitPrice || 0).toString());
+            if (Number.isFinite(fromUnit) && fromUnit > 0) return fromUnit;
+            return salesResult.sales || 0;
+          })(),
         });
       }));
 
@@ -304,28 +318,45 @@ export class OrdersService {
           totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
           remainingAmount: remainingAmount,
           status: paymentStatus,
-          forcePayment: paymentTermData.forcePayment || false,
+          forcePayment: Boolean(paymentTermData.forcePayment),
         });
 
         const savedPaymentTerm = await queryRunner.manager.save(PaymentTerm, paymentTerm);
 
-        // Create payment transactions if provided
+        // Create payment transactions if provided (skip zero-amount placeholders)
         if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions.map(transaction => {
-            const statusStr = typeof transaction.status === 'string' ? transaction.status.toLowerCase() : '';
-            const normalizedStatus = statusStr === 'paid' ? 'Paid' : statusStr === 'pending' ? 'Pending' : (transaction.status || 'Pending');
-            return this.paymentTransactionRepository.create({
-              paymentTermId: savedPaymentTerm.id,
-              date: transaction.date ? new Date(transaction.date) : new Date(),
-              paymentMethod: transaction.paymentMethod,
-              reference: transaction.reference || '',
-              amount: parseFloat((transaction.amount || 0).toString()),
-              status: normalizedStatus,
-              description: transaction.description || '',
+          const paymentTransactions = paymentTermData.transactions
+            .filter(
+              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
+            )
+            .map((transaction) => {
+              const statusStr =
+                typeof transaction.status === 'string'
+                  ? transaction.status.toLowerCase()
+                  : '';
+              const normalizedStatus =
+                statusStr === 'paid'
+                  ? 'Paid'
+                  : statusStr === 'pending'
+                    ? 'Pending'
+                    : transaction.status || 'Pending';
+              return this.paymentTransactionRepository.create({
+                paymentTermId: savedPaymentTerm.id,
+                date: transaction.date ? new Date(transaction.date) : new Date(),
+                paymentMethod: transaction.paymentMethod,
+                reference: transaction.reference || '',
+                amount: parseFloat((transaction.amount || 0).toString()),
+                status: normalizedStatus,
+                description: transaction.description || '',
+              });
             });
-          });
 
-          await queryRunner.manager.save(PaymentTransaction, paymentTransactions);
+          if (paymentTransactions.length > 0) {
+            await queryRunner.manager.save(
+              PaymentTransaction,
+              paymentTransactions,
+            );
+          }
         }
       }
 
@@ -609,15 +640,17 @@ export class OrdersService {
       });
     }
 
-    // Validate missing fields for paymentTerm (supports array or object)
+    // Payment transactions are optional on update (same as create).
+    // Pay-later / forcePayment=false orders often have none until delivery.
     if (paymentTerm) {
       const paymentTermData = Array.isArray(paymentTerm) ? paymentTerm[0] : paymentTerm;
-      if (!paymentTermData.transactions || paymentTermData.transactions.length === 0) {
-        throw new BadRequestException('Payment term transactions are missing.');
-      }
-      paymentTermData.transactions.forEach((transaction, index) => {
-        if (!transaction.paymentMethod) {
-          throw new BadRequestException(`Payment method for payment term transaction #${index + 1} is missing.`);
+      const transactions = paymentTermData.transactions || [];
+      transactions.forEach((transaction, index) => {
+        const amount = parseFloat((transaction.amount || 0).toString());
+        if (amount > 0 && !transaction.paymentMethod) {
+          throw new BadRequestException(
+            `Payment method for payment term transaction #${index + 1} is missing.`,
+          );
         }
       });
     }
@@ -827,7 +860,7 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: paymentTermData.forcePayment || false,
+            forcePayment: Boolean(paymentTermData.forcePayment),
           });
           paymentTermIdToUse = existingPaymentTerm.id;
 
@@ -840,26 +873,43 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: paymentTermData.forcePayment || false,
+            forcePayment: Boolean(paymentTermData.forcePayment),
           });
           paymentTermIdToUse = created.id;
         }
 
         if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions.map(transaction => {
-            const statusStr = typeof transaction.status === 'string' ? transaction.status.toLowerCase() : '';
-            const normalizedStatus = statusStr === 'paid' ? 'Paid' : statusStr === 'pending' ? 'Pending' : (transaction.status || 'Pending');
-            return this.paymentTransactionRepository.create({
-              paymentTermId: paymentTermIdToUse,
-              date: transaction.date ? new Date(transaction.date) : new Date(),
-              paymentMethod: transaction.paymentMethod,
-              reference: transaction.reference || '',
-              amount: parseFloat((transaction.amount || 0).toString()),
-              status: normalizedStatus,
-              description: transaction.description || '',
+          const paymentTransactions = paymentTermData.transactions
+            .filter(
+              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
+            )
+            .map((transaction) => {
+              const statusStr =
+                typeof transaction.status === 'string'
+                  ? transaction.status.toLowerCase()
+                  : '';
+              const normalizedStatus =
+                statusStr === 'paid'
+                  ? 'Paid'
+                  : statusStr === 'pending'
+                    ? 'Pending'
+                    : transaction.status || 'Pending';
+              return this.paymentTransactionRepository.create({
+                paymentTermId: paymentTermIdToUse,
+                date: transaction.date ? new Date(transaction.date) : new Date(),
+                paymentMethod: transaction.paymentMethod,
+                reference: transaction.reference || '',
+                amount: parseFloat((transaction.amount || 0).toString()),
+                status: normalizedStatus,
+                description: transaction.description || '',
+              });
             });
-          });
-          await queryRunner.manager.save(PaymentTransaction, paymentTransactions);
+          if (paymentTransactions.length > 0) {
+            await queryRunner.manager.save(
+              PaymentTransaction,
+              paymentTransactions,
+            );
+          }
         }
       }
 
@@ -1285,50 +1335,29 @@ export class OrdersService {
     return { sales, unit, baseUomId };
   }
 
-  // Get total daily fixed cost (always sum dailyFixedCost, ignore monthly)
+  // Legacy single-day profit paths must not invent recurring overhead.
   private async getTotalDailyFixedCost(): Promise<number> {
-    const fixedCosts = await this.fixedCostRepository.find();
-    // Always sum dailyFixedCost, ignore monthlyFixedCost
-    const totalDailyCost = fixedCosts.reduce((total, fixedCost) => {
-      return total + (fixedCost.dailyFixedCost || 0);
-    }, 0);
-    return totalDailyCost;
+    return 0;
   }
 
-  // Get total daily fixed cost for a specific date range
-  private async getTotalDailyFixedCostForDateRange(startDate: Date, endDate: Date): Promise<number> {
-    const fixedCosts = await this.fixedCostRepository.find();
-    
-    // Calculate the number of days in the date range (inclusive)
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    const timeDiff = end.getTime() - start.getTime();
-    const daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24)) + 1; // +1 to include both start and end dates
-    
-    console.log(`📅 Date range: ${startDate.toISOString().split('T')[0]} to ${endDate.toISOString().split('T')[0]} (${daysDiff} days)`);
-    
-    // Calculate total fixed cost for the period
-    // If monthlyFixedCost is provided, use it to calculate daily cost
-    // Otherwise, use the dailyFixedCost directly
-    const totalFixedCost = fixedCosts.reduce((total, fixedCost) => {
-      let costForPeriod = 0;
-      
-      if (fixedCost.monthlyFixedCost > 0) {
-        // Convert monthly to daily (assuming 30 days per month)
-        const dailyCost = fixedCost.monthlyFixedCost / 30;
-        costForPeriod = dailyCost * daysDiff;
-        console.log(`💰 ${fixedCost.description}: $${fixedCost.monthlyFixedCost}/month = $${dailyCost.toFixed(2)}/day × ${daysDiff} days = $${costForPeriod.toFixed(2)}`);
-      } else {
-        // Use dailyFixedCost directly
-        costForPeriod = fixedCost.dailyFixedCost * daysDiff;
-        console.log(`💰 ${fixedCost.description}: $${fixedCost.dailyFixedCost}/day × ${daysDiff} days = $${costForPeriod.toFixed(2)}`);
-      }
-      
-      return total + costForPeriod;
-    }, 0);
-    
-    console.log(`📊 Total fixed cost for period: $${totalFixedCost.toFixed(2)}`);
-    return totalFixedCost;
+  // Sum only manually recorded expenses inside the requested period.
+  private async getTotalDailyFixedCostForDateRange(
+    startDate: Date,
+    endDate: Date,
+  ): Promise<number> {
+    const startKey = new Date(startDate).toISOString().slice(0, 10);
+    const endKey = new Date(endDate).toISOString().slice(0, 10);
+
+    const result = await this.fixedCostRepository
+      .createQueryBuilder('expense')
+      .select('COALESCE(SUM(expense.amount), 0)', 'total')
+      .where('expense.expenseDate BETWEEN :startDate AND :endDate', {
+        startDate: startKey,
+        endDate: endKey,
+      })
+      .getRawOne<{ total: string | number }>();
+
+    return Number(result?.total || 0);
   }
 
   // Calculate profit for an order item
