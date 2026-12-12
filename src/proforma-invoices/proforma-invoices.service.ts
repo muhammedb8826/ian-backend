@@ -14,9 +14,21 @@ import { CreateProformaInvoiceItemDto } from './dto/create-proforma-invoice-item
 import { OrdersService } from 'src/orders/orders.service';
 import { CreateOrderDto } from 'src/orders/dto/create-order.dto';
 
-/** Draft / Sent / Rejected can be revised. Accepted locks commercial terms. */
-const EDITABLE_STATUSES = new Set(['Draft', 'Sent', 'Rejected']);
-const ACCEPTABLE_STATUSES = new Set(['Draft', 'Sent']);
+/**
+ * Supervisor gate: create → PendingApproval → Approved → (Sent) → Accepted → Converted
+ * Rejected can reopen to Draft / PendingApproval for revision.
+ */
+const EDITABLE_STATUSES = new Set([
+  'Draft',
+  'PendingApproval',
+  'Approved',
+  'Sent',
+  'Rejected',
+]);
+const APPROVABLE_STATUSES = new Set(['PendingApproval']);
+const SENDABLE_STATUSES = new Set(['Approved']);
+const ACCEPTABLE_STATUSES = new Set(['Approved', 'Sent']);
+const REJECTABLE_STATUSES = new Set(['PendingApproval', 'Approved', 'Sent']);
 const CONVERTIBLE_STATUSES = new Set(['Accepted']);
 const TERMINAL_STATUSES = new Set(['Converted']);
 const PRICE_EPSILON = 0.0001;
@@ -62,8 +74,8 @@ export class ProformaInvoicesService {
   }
 
   /**
-   * Prices stay editable while Draft/Sent/Rejected.
-   * Only Accepted (pricesLocked) freezes commercial terms until conversion.
+   * Prices stay editable until Accepted (pricesLocked).
+   * Supervisor approval does not freeze commercial terms.
    */
   private assertPricesEditable(proforma: ProformaInvoice) {
     this.assertEditable(proforma);
@@ -226,7 +238,8 @@ export class ProformaInvoicesService {
       const proforma = this.proformaRepository.create({
         series: dto.series,
         customerId: dto.customerId,
-        status: dto.status || 'Draft',
+        // Supervisor gate: always start PendingApproval (ignore client Draft)
+        status: 'PendingApproval',
         issueDate: dto.issueDate ? new Date(dto.issueDate) : new Date(),
         validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
         deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
@@ -345,16 +358,25 @@ export class ProformaInvoicesService {
         dto.salesPartner?.id ||
         existing.salesPartnersId;
 
-      // Revising a rejected quote returns it to Draft (or Sent if requested)
+      // Revising a rejected quote returns it to PendingApproval (or Draft/Sent)
       if (existing.status === 'Rejected') {
         const next =
-          dto.status === 'Sent' || dto.status === 'Draft' ? dto.status : 'Draft';
+          dto.status === 'Sent' ||
+          dto.status === 'Draft' ||
+          dto.status === 'PendingApproval'
+            ? dto.status
+            : 'PendingApproval';
         existing.status = next;
         existing.pricesLocked = false;
         existing.pricesLockedAt = null;
       } else if (dto.status && EDITABLE_STATUSES.has(dto.status)) {
-        // Allow Draft ↔ Sent while still editable
-        if (dto.status === 'Draft' || dto.status === 'Sent') {
+        // Allow Draft / PendingApproval / Approved ↔ Sent while still editable
+        if (
+          dto.status === 'Draft' ||
+          dto.status === 'PendingApproval' ||
+          dto.status === 'Approved' ||
+          dto.status === 'Sent'
+        ) {
           existing.status = dto.status;
         }
       }
@@ -388,11 +410,31 @@ export class ProformaInvoicesService {
     return { id, deleted: true };
   }
 
+  /**
+   * Supervisor approval (guide step 3) — required before Accept / Convert.
+   */
+  async approve(id: string) {
+    const existing = await this.findOne(id);
+    if (!APPROVABLE_STATUSES.has(existing.status)) {
+      throw new BadRequestException(
+        `Only PendingApproval proformas can be supervisor-approved (current: ${existing.status})`,
+      );
+    }
+    if (!existing.items?.length) {
+      throw new BadRequestException('Cannot approve a proforma with no items');
+    }
+    existing.status = 'Approved';
+    existing.pricesLocked = false;
+    existing.pricesLockedAt = null;
+    await this.proformaRepository.save(existing);
+    return this.findOne(id);
+  }
+
   async markSent(id: string) {
     const existing = await this.findOne(id);
-    if (existing.status !== 'Draft' && existing.status !== 'Rejected') {
+    if (!SENDABLE_STATUSES.has(existing.status)) {
       throw new BadRequestException(
-        'Only Draft or Rejected proformas can be marked as Sent',
+        'Only supervisor-Approved proformas can be marked as Sent',
       );
     }
     existing.status = 'Sent';
@@ -404,13 +446,13 @@ export class ProformaInvoicesService {
 
   /**
    * Customer acceptance freezes commercial terms (ERP standard).
-   * After this, prices cannot be edited; conversion uses the snapshot.
+   * Requires prior supervisor approval (Approved or Sent).
    */
   async accept(id: string) {
     const existing = await this.findOne(id);
     if (!ACCEPTABLE_STATUSES.has(existing.status)) {
       throw new BadRequestException(
-        `Proforma in status "${existing.status}" cannot be accepted`,
+        `Proforma in status "${existing.status}" cannot be accepted. Supervisor must approve first.`,
       );
     }
     if (!existing.items?.length) {
@@ -428,7 +470,7 @@ export class ProformaInvoicesService {
 
   async reject(id: string) {
     const existing = await this.findOne(id);
-    if (!ACCEPTABLE_STATUSES.has(existing.status)) {
+    if (!REJECTABLE_STATUSES.has(existing.status)) {
       throw new BadRequestException(
         `Proforma in status "${existing.status}" cannot be rejected`,
       );
@@ -443,17 +485,32 @@ export class ProformaInvoicesService {
   }
 
   /**
-   * Reopen a rejected proforma for revision (industry standard: revise → Draft/Sent).
+   * Reopen a rejected proforma for revision → PendingApproval (default) or Draft/Sent.
    */
-  async reopen(id: string, targetStatus: 'Draft' | 'Sent' = 'Draft') {
+  async reopen(
+    id: string,
+    targetStatus: 'Draft' | 'PendingApproval' | 'Sent' = 'PendingApproval',
+  ) {
     const existing = await this.findOne(id);
     if (existing.status !== 'Rejected') {
       throw new BadRequestException(
         'Only rejected proformas can be reopened for revision',
       );
     }
-    if (targetStatus !== 'Draft' && targetStatus !== 'Sent') {
-      throw new BadRequestException('Reopen target must be Draft or Sent');
+    if (
+      targetStatus !== 'Draft' &&
+      targetStatus !== 'PendingApproval' &&
+      targetStatus !== 'Sent'
+    ) {
+      throw new BadRequestException(
+        'Reopen target must be Draft, PendingApproval, or Sent',
+      );
+    }
+    // Sent without supervisor approve is not allowed — bump to PendingApproval
+    if (targetStatus === 'Sent') {
+      throw new BadRequestException(
+        'Reopen as PendingApproval, then supervisor-approve before marking Sent',
+      );
     }
     existing.status = targetStatus;
     existing.pricesLocked = false;
@@ -536,7 +593,8 @@ export class ProformaInvoicesService {
       totalQuantity: headerQty,
       internalNote: proforma.internalNote,
       fileNames: proforma.fileNames || [],
-      adminApproval: false,
+      // Supervisor already approved on the proforma before Accept/Convert
+      adminApproval: true,
       customer: undefined,
       salesPartner: proforma.salesPartnersId
         ? ({ id: proforma.salesPartnersId } as any)
@@ -566,7 +624,7 @@ export class ProformaInvoicesService {
           discount: item.discount,
           level: item.level,
           totalAmount: lineAmount,
-          adminApproval: false,
+          adminApproval: true,
           uomId: item.uomId,
           quantity: item.quantity,
           // Preserve quoted unit price; revenue uses sales/totalAmount
@@ -583,8 +641,9 @@ export class ProformaInvoicesService {
         };
       }),
       paymentTerm: {
-        totalAmount: headerGrand,
+        totalAmount: 0,
         remainingAmount: headerGrand,
+        creditTerm: 'advance_50',
         forcePayment: false,
         transactions: [],
       } as any,

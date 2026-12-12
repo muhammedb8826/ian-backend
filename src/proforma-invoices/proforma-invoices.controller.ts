@@ -52,6 +52,12 @@ export class ProformaInvoicesController {
   }
 
   @RequirePermissions('orders.create', 'orders.update')
+  @Post(':id/approve')
+  approve(@Param('id') id: string) {
+    return this.proformaInvoicesService.approve(id);
+  }
+
+  @RequirePermissions('orders.create', 'orders.update')
   @Post(':id/send')
   send(@Param('id') id: string) {
     return this.proformaInvoicesService.markSent(id);
@@ -73,9 +79,12 @@ export class ProformaInvoicesController {
   @Post(':id/reopen')
   reopen(
     @Param('id') id: string,
-    @Body() body?: { status?: 'Draft' | 'Sent' },
+    @Body() body?: { status?: 'Draft' | 'PendingApproval' | 'Sent' },
   ) {
-    return this.proformaInvoicesService.reopen(id, body?.status || 'Draft');
+    return this.proformaInvoicesService.reopen(
+      id,
+      body?.status || 'PendingApproval',
+    );
   }
 
   @RequirePermissions('orders.create', 'orders.update')

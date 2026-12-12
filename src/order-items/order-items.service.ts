@@ -14,6 +14,11 @@ import { RecordPrintDto } from './dto/record-print.dto';
 import { RecordStepQuantityDto } from './dto/record-step-quantity.dto';
 import { BomService } from 'src/bom/bom.service';
 import { OrderItemEvent, OrderItemEventType } from 'src/entities/order-item-event.entity';
+import {
+  canDeliver,
+  canStartDesign,
+  requiredPercentForCreditTerm,
+} from 'src/common/credit-term.util';
 
 @Injectable()
 export class OrderItemsService {
@@ -561,9 +566,12 @@ export class OrderItemsService {
       const orderPayment = await queryRunner.manager.findOne(PaymentTerm, {
         where: { orderId: orderItem.orderId },
       });
-      if (orderPayment && orderPayment.forcePayment && orderPayment.remainingAmount > 0) {
+      if (
+        orderPayment &&
+        !canDeliver(orderPayment.remainingAmount, orderPayment.creditTerm)
+      ) {
         throw new ConflictException(
-          `Payment is not completed. Cannot deliver order with outstanding payment of ${orderPayment.remainingAmount}.`,
+          `Payment is not completed. Cannot deliver order with outstanding payment of ${orderPayment.remainingAmount}. Full payment is required for this credit term.`,
         );
       }
 
@@ -685,8 +693,8 @@ export class OrderItemsService {
         }
       }
 
-      // Payment gate (forcePayment only). When forcePayment is off, work can
-      // proceed and payment is expected at delivery.
+      // Credit-term gates: design starts only after required advance is paid;
+      // delivery requires full payment only for full_payment terms.
       const orderIdForPayment =
         updateOrderItemDto.orderId || currentOrderItem.orderId;
       const nextStatus = updateOrderItemDto.status;
@@ -696,29 +704,35 @@ export class OrderItemsService {
       if (statusChanging && orderIdForPayment) {
         const orderPayment = await this.paymentTermRepository.findOne({
           where: { orderId: orderIdForPayment },
+          relations: ['order'],
         });
 
-        if (orderPayment?.forcePayment) {
+        if (orderPayment) {
           const paidAmount = Number(orderPayment.totalAmount) || 0;
           const remainingAmount = Number(orderPayment.remainingAmount) || 0;
-          // payment_terms.totalAmount is the paid sum; unpaid => nothing paid yet.
-          const isUnpaid = paidAmount <= 0 && remainingAmount > 0;
+          const grandTotal =
+            Number(orderPayment.order?.grandTotal) ||
+            paidAmount + remainingAmount;
+          const creditTerm = orderPayment.creditTerm;
+          const required = requiredPercentForCreditTerm(creditTerm);
 
-          if (nextStatus === 'Delivered' && remainingAmount > 0) {
+          if (
+            nextStatus === 'Delivered' &&
+            !canDeliver(remainingAmount, creditTerm)
+          ) {
             throw new ConflictException(
-              `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}.`,
+              `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}. Full payment is required for this credit term.`,
             );
           }
 
-          // Block workflow start (e.g. Edited) until at least one payment.
-          const allowWithoutPayment = new Set(['Received', 'Rejected']);
+          const allowWithoutAdvance = new Set(['Received', 'Rejected']);
           if (
-            isUnpaid &&
             nextStatus !== 'Delivered' &&
-            !allowWithoutPayment.has(nextStatus)
+            !allowWithoutAdvance.has(nextStatus) &&
+            !canStartDesign(paidAmount, grandTotal, creditTerm)
           ) {
             throw new ConflictException(
-              `Payment is not completed. Cannot change status to "${nextStatus}" because force payment is enabled and no payment has been made.`,
+              `Payment advance not met. Cannot change status to "${nextStatus}" until at least ${required}% of the job price is received (current credit term).`,
             );
           }
         }

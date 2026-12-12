@@ -1,8 +1,9 @@
 /**
- * Proforma workflow gaps:
- * - Draft/Sent editable (incl. prices)
- * - Rejected can reopen to Draft/Sent and edit
- * - Convert preserves totals even when header totalAmount was 0
+ * Proforma workflow with supervisor approval:
+ * - Create → PendingApproval
+ * - Approve → Accepted → Convert (adminApproval true)
+ * - Reject without approve; accept/convert blocked until Approved
+ * - Rejected reopen → PendingApproval; prices editable before Accept
  */
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
@@ -30,12 +31,54 @@ async function req(method, path, { token, body } = {}) {
   return data;
 }
 
+async function expectFail(method, path, { token, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return !res.ok;
+}
+
 function assert(cond, label, detail) {
   if (!cond) {
     console.error('FAIL:', label, detail || '');
     process.exit(1);
   }
   console.log('OK:', label, detail != null ? detail : '');
+}
+
+function lineItem({
+  itemId,
+  serviceId,
+  pricingId,
+  uomId,
+  baseUomId,
+  qty,
+  unitPrice,
+  listUnitPrice,
+  totalAmount,
+  description,
+}) {
+  return {
+    itemId,
+    serviceId,
+    pricingId,
+    uomId,
+    baseUomId,
+    quantity: qty,
+    unit: qty,
+    unitPrice,
+    listUnitPrice,
+    isPriceOverridden: unitPrice !== listUnitPrice,
+    totalAmount,
+    level: 1,
+    description,
+    isDiscounted: false,
+    discount: 0,
+  };
 }
 
 async function main() {
@@ -88,8 +131,9 @@ async function main() {
   const tax = Number((lineTotal * 0.15).toFixed(2));
   const grandTotal = Number((lineTotal + tax).toFixed(2));
   const series = `E2E-PF-WF-${Date.now().toString().slice(-6)}`;
+  const refs = { itemId, serviceId, pricingId: pricing.id, uomId, baseUomId, qty };
 
-  console.log('\n1) Create draft');
+  console.log('\n1) Create → PendingApproval (ignore Draft)');
   const created = await req('POST', '/proforma-invoices', {
     token,
     body: {
@@ -105,165 +149,134 @@ async function main() {
       grandTotal,
       totalQuantity: qty,
       items: [
-        {
-          itemId,
-          serviceId,
-          pricingId: pricing.id,
-          uomId,
-          baseUomId,
-          quantity: qty,
-          unit: qty,
+        lineItem({
+          ...refs,
           unitPrice,
           listUnitPrice: unitPrice,
           totalAmount: lineTotal,
-          level: 1,
           description: 'Workflow test line',
-          isDiscounted: false,
-          discount: 0,
-        },
+        }),
       ],
     },
   });
-  assert(created.status === 'Draft', 'Created as Draft');
+  assert(
+    created.status === 'PendingApproval',
+    'Created as PendingApproval',
+    created.status,
+  );
 
-  console.log('\n2) Edit draft prices');
-  const editedDraft = await req('PATCH', `/proforma-invoices/${created.id}`, {
+  console.log('\n2) Accept/convert blocked before supervisor approve');
+  assert(
+    await expectFail('POST', `/proforma-invoices/${created.id}/accept`, {
+      token,
+    }),
+    'Accept blocked while PendingApproval',
+  );
+  assert(
+    await expectFail(
+      'POST',
+      `/proforma-invoices/${created.id}/convert-to-order`,
+      { token },
+    ),
+    'Convert blocked while PendingApproval',
+  );
+  assert(
+    await expectFail('POST', `/proforma-invoices/${created.id}/send`, {
+      token,
+    }),
+    'Send blocked while PendingApproval',
+  );
+
+  console.log('\n3) Edit while PendingApproval');
+  const editedPending = await req('PATCH', `/proforma-invoices/${created.id}`, {
     token,
     body: {
       totalAmount: 300,
       tax: 45,
       grandTotal: 345,
       items: [
-        {
-          itemId,
-          serviceId,
-          pricingId: pricing.id,
-          uomId,
-          baseUomId,
-          quantity: qty,
-          unit: qty,
+        lineItem({
+          ...refs,
           unitPrice: 150,
           listUnitPrice: unitPrice,
-          isPriceOverridden: true,
           totalAmount: 300,
-          level: 1,
-          description: 'Revised draft price',
-          isDiscounted: false,
-          discount: 0,
-        },
+          description: 'Revised pending price',
+        }),
       ],
     },
   });
-  assert(almostEqual(editedDraft.grandTotal, 345), 'Draft price editable', editedDraft.grandTotal);
+  assert(
+    almostEqual(editedPending.grandTotal, 345),
+    'PendingApproval price editable',
+    editedPending.grandTotal,
+  );
 
-  console.log('\n3) Send + edit sent prices');
-  const sent = await req('POST', `/proforma-invoices/${created.id}/send`, {
-    token,
-  });
-  assert(sent.status === 'Sent', 'Marked Sent');
-
-  const editedSent = await req('PATCH', `/proforma-invoices/${created.id}`, {
-    token,
-    body: {
-      totalAmount: 400,
-      tax: 60,
-      grandTotal: 460,
-      items: [
-        {
-          itemId,
-          serviceId,
-          pricingId: pricing.id,
-          uomId,
-          baseUomId,
-          quantity: qty,
-          unit: qty,
-          unitPrice: 200,
-          listUnitPrice: unitPrice,
-          isPriceOverridden: true,
-          totalAmount: 400,
-          level: 1,
-          description: 'Revised sent price',
-          isDiscounted: false,
-          discount: 0,
-        },
-      ],
-    },
-  });
-  assert(almostEqual(editedSent.grandTotal, 460), 'Sent price editable', editedSent.grandTotal);
-
-  console.log('\n4) Reject → reopen → edit → send');
+  console.log('\n4) Reject → reopen → PendingApproval');
   const rejected = await req('POST', `/proforma-invoices/${created.id}/reject`, {
     token,
   });
-  assert(rejected.status === 'Rejected', 'Rejected');
+  assert(rejected.status === 'Rejected', 'Rejected from PendingApproval');
 
   const reopened = await req('POST', `/proforma-invoices/${created.id}/reopen`, {
     token,
-    body: { status: 'Draft' },
+    body: { status: 'PendingApproval' },
   });
-  assert(reopened.status === 'Draft', 'Reopened as Draft');
+  assert(
+    reopened.status === 'PendingApproval',
+    'Reopened as PendingApproval',
+    reopened.status,
+  );
 
   const revised = await req('PATCH', `/proforma-invoices/${created.id}`, {
     token,
     body: {
-      status: 'Draft',
       totalAmount: 500,
       tax: 75,
       grandTotal: 575,
       items: [
-        {
-          itemId,
-          serviceId,
-          pricingId: pricing.id,
-          uomId,
-          baseUomId,
-          quantity: qty,
-          unit: qty,
+        lineItem({
+          ...refs,
           unitPrice: 250,
           listUnitPrice: unitPrice,
-          isPriceOverridden: true,
           totalAmount: 500,
-          level: 1,
           description: 'Post-reject revision',
-          isDiscounted: false,
-          discount: 0,
-        },
+        }),
       ],
     },
   });
-  assert(revised.status === 'Draft', 'Rejected edit returns Draft');
-  assert(almostEqual(revised.grandTotal, 575), 'Rejected quote prices editable');
+  assert(almostEqual(revised.grandTotal, 575), 'Reopened quote prices editable');
 
-  await req('POST', `/proforma-invoices/${created.id}/send`, { token });
+  console.log('\n5) Supervisor approve → Sent → Accept → Convert');
+  const approved = await req(
+    'POST',
+    `/proforma-invoices/${created.id}/approve`,
+    { token },
+  );
+  assert(approved.status === 'Approved', 'Supervisor approved', approved.status);
 
-  console.log('\n5) Accept + convert');
-  await req('PATCH', `/proforma-invoices/${created.id}`, {
+  const sent = await req('POST', `/proforma-invoices/${created.id}/send`, {
+    token,
+  });
+  assert(sent.status === 'Sent', 'Marked Sent after Approved');
+
+  const editedSent = await req('PATCH', `/proforma-invoices/${created.id}`, {
     token,
     body: {
       totalAmount: 500,
       tax: 75,
       grandTotal: 575,
       items: [
-        {
-          itemId,
-          serviceId,
-          pricingId: pricing.id,
-          uomId,
-          baseUomId,
-          quantity: qty,
-          unit: qty,
+        lineItem({
+          ...refs,
           unitPrice: 250,
           listUnitPrice: unitPrice,
-          isPriceOverridden: true,
           totalAmount: 500,
-          level: 1,
           description: 'Ready to accept',
-          isDiscounted: false,
-          discount: 0,
-        },
+        }),
       ],
     },
   });
+  assert(almostEqual(editedSent.grandTotal, 575), 'Sent still editable');
 
   const accepted = await req('POST', `/proforma-invoices/${created.id}/accept`, {
     token,
@@ -271,17 +284,13 @@ async function main() {
   assert(accepted.status === 'Accepted', 'Accepted');
   assert(accepted.pricesLocked === true, 'Prices locked');
 
-  // Accepted must NOT be editable
-  let blocked = false;
-  try {
-    await req('PATCH', `/proforma-invoices/${created.id}`, {
+  assert(
+    await expectFail('PATCH', `/proforma-invoices/${created.id}`, {
       token,
       body: { internalNote: 'should fail' },
-    });
-  } catch {
-    blocked = true;
-  }
-  assert(blocked, 'Accepted proforma is not editable');
+    }),
+    'Accepted proforma is not editable',
+  );
 
   const converted = await req(
     'POST',
@@ -291,15 +300,65 @@ async function main() {
   const order = converted.order;
   assert(Boolean(order?.id), 'Converted to order', order?.id);
   assert(Number(order.grandTotal) > 0, 'Converted order grandTotal > 0', order.grandTotal);
-  assert(Number(order.totalAmount) > 0, 'Converted order totalAmount > 0', order.totalAmount);
+  assert(
+    order.adminApproval === true || order.adminApproval === 1,
+    'Converted order adminApproval true',
+    order.adminApproval,
+  );
 
   const full = await req('GET', `/orders/${order.id}`, { token });
+  assert(
+    full.adminApproval === true || full.adminApproval === 1,
+    'Order adminApproval persisted',
+    full.adminApproval,
+  );
   const oi = full.orderItems?.[0];
   assert(Boolean(oi), 'Order has items');
+  assert(
+    oi.adminApproval === true || oi.adminApproval === 1,
+    'Order item adminApproval true',
+    oi.adminApproval,
+  );
   assert(
     Number(oi.sales) > 0 || Number(oi.totalAmount) > 0 || Number(oi.unitPrice) > 0,
     'Order line revenue preserved',
     { sales: oi.sales, totalAmount: oi.totalAmount, unitPrice: oi.unitPrice },
+  );
+
+  console.log('\n6) Second quote: approve then accept without Sent');
+  const series2 = `E2E-PF-AP-${Date.now().toString().slice(-6)}`;
+  const created2 = await req('POST', '/proforma-invoices', {
+    token,
+    body: {
+      series: series2,
+      customerId: customer.id,
+      issueDate: new Date().toISOString().slice(0, 10),
+      deliveryDate: new Date().toISOString().slice(0, 10),
+      orderSource: 'E2E',
+      totalAmount: lineTotal,
+      tax,
+      grandTotal,
+      totalQuantity: qty,
+      items: [
+        lineItem({
+          ...refs,
+          unitPrice,
+          listUnitPrice: unitPrice,
+          totalAmount: lineTotal,
+          description: 'Direct approve→accept',
+        }),
+      ],
+    },
+  });
+  await req('POST', `/proforma-invoices/${created2.id}/approve`, { token });
+  const accepted2 = await req(
+    'POST',
+    `/proforma-invoices/${created2.id}/accept`,
+    { token },
+  );
+  assert(
+    accepted2.status === 'Accepted',
+    'Accept from Approved without Sent',
   );
 
   console.log('\nALL PROFORMA WORKFLOW CHECKS PASSED');

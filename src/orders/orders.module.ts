@@ -14,6 +14,7 @@ import { Item } from 'src/entities/item.entity';
 import { UOM } from 'src/entities/uom.entity';
 import { UnitCategory } from 'src/entities/unit-category.entity';
 import { OrderItemComponent } from 'src/entities/order-item-component.entity';
+import { Customer } from 'src/entities/customer.entity';
 import { BomModule } from 'src/bom/bom.module';
 
 @Module({
@@ -31,7 +32,8 @@ import { BomModule } from 'src/bom/bom.module';
       Item,
       UOM,
       UnitCategory,
-      OrderItemComponent
+      OrderItemComponent,
+      Customer,
     ])
   ],
   controllers: [OrdersController],

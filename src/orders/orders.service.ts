@@ -15,8 +15,15 @@ import { Item } from 'src/entities/item.entity';
 import { UOM } from 'src/entities/uom.entity';
 import { UnitCategory } from 'src/entities/unit-category.entity';
 import { OrderItemComponent } from 'src/entities/order-item-component.entity';
+import { Customer } from 'src/entities/customer.entity';
 import { CreateOrderItemComponentDto } from 'src/order-items/dto/create-order-item-component.dto';
 import { BomService } from 'src/bom/bom.service';
+import { CreditTerm } from 'src/enums/credit-term.enum';
+import { CustomerType } from 'src/enums/customer-type.enum';
+import {
+  creditTermFromLegacyForcePayment,
+  normalizeCreditTerm,
+} from 'src/common/credit-term.util';
 
 @Injectable()
 export class OrdersService {
@@ -45,9 +52,29 @@ export class OrdersService {
     private readonly uomRepository: Repository<UOM>,
     @InjectRepository(UnitCategory)
     private readonly unitCategoryRepository: Repository<UnitCategory>,
+    @InjectRepository(Customer)
+    private readonly customerRepository: Repository<Customer>,
     private readonly bomService: BomService,
     private readonly dataSource: DataSource,
   ) {}
+
+  private resolveCreditTerm(
+    paymentTermData: {
+      creditTerm?: string | CreditTerm;
+      forcePayment?: boolean;
+    },
+    customerType?: CustomerType | string | null,
+  ): CreditTerm {
+    if (paymentTermData?.creditTerm) {
+      return normalizeCreditTerm(paymentTermData.creditTerm);
+    }
+    if (paymentTermData?.forcePayment !== undefined) {
+      return creditTermFromLegacyForcePayment(paymentTermData.forcePayment);
+    }
+    return customerType === CustomerType.COMPANY
+      ? CreditTerm.ADVANCE_50
+      : CreditTerm.FULL_PAYMENT;
+  }
 
   /**
    * Resolves stored line total. Clients often send totalCost: 0 as a placeholder; treat that as
@@ -115,6 +142,23 @@ export class OrdersService {
     }
     if (!createOrderDto.series) {
       throw new BadRequestException('Series is required');
+    }
+
+    const customer = await this.customerRepository.findOne({
+      where: { id: createOrderDto.customerId },
+    });
+    if (!customer) {
+      throw new BadRequestException('Customer not found');
+    }
+    if (!customer.fullName?.trim()) {
+      throw new BadRequestException(
+        'Customer representative name is required before creating a job',
+      );
+    }
+    if (!customer.customerType) {
+      throw new BadRequestException(
+        'Customer type (walk-in or company) is required before creating a job',
+      );
     }
 
     // Validate order items
@@ -313,12 +357,19 @@ export class OrdersService {
           }
         }
 
+        const creditTerm = this.resolveCreditTerm(
+          paymentTermData,
+          customer.customerType,
+        );
+
         const paymentTerm = this.paymentTermRepository.create({
           orderId: savedOrder.id,
           totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
           remainingAmount: remainingAmount,
           status: paymentStatus,
-          forcePayment: Boolean(paymentTermData.forcePayment),
+          creditTerm,
+          // Keep legacy column in sync for older clients during transition.
+          forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
         });
 
         const savedPaymentTerm = await queryRunner.manager.save(PaymentTerm, paymentTerm);
@@ -853,6 +904,14 @@ export class OrdersService {
 
         let paymentTermIdToUse: string;
 
+        const customerForCredit = await this.customerRepository.findOne({
+          where: { id: orderData.customerId || existingOrder.customerId },
+        });
+        const creditTerm = this.resolveCreditTerm(
+          paymentTermData,
+          customerForCredit?.customerType,
+        );
+
         if (existingPaymentTerm?.id) {
           // Update existing payment term
           await queryRunner.manager.update(PaymentTerm, existingPaymentTerm.id, {
@@ -860,7 +919,8 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: Boolean(paymentTermData.forcePayment),
+            creditTerm,
+            forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
           });
           paymentTermIdToUse = existingPaymentTerm.id;
 
@@ -873,7 +933,8 @@ export class OrdersService {
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
             remainingAmount: remainingAmount,
             status: paymentStatus,
-            forcePayment: Boolean(paymentTermData.forcePayment),
+            creditTerm,
+            forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
           });
           paymentTermIdToUse = created.id;
         }

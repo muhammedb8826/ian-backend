@@ -24,8 +24,11 @@ export class ProformaInvoice {
   @Column()
   customerId: string;
 
-  /** Draft | Sent | Accepted | Converted | Rejected | Expired | Cancelled */
-  @Column({ default: 'Draft' })
+  /**
+   * PendingApproval | Approved | Draft | Sent | Accepted | Converted | Rejected
+   * Create starts at PendingApproval (supervisor gate before job convert).
+   */
+  @Column({ default: 'PendingApproval' })
   status: string;
 
   @Column({ type: 'datetime', nullable: true })
