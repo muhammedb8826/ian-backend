@@ -1,4 +1,6 @@
+import { IsEnum, IsOptional } from 'class-validator';
 import { CreateProformaInvoiceItemDto } from './create-proforma-invoice-item.dto';
+import { CreditTerm } from 'src/enums/credit-term.enum';
 
 export class CreateProformaInvoiceDto {
   series: string;
@@ -16,5 +18,9 @@ export class CreateProformaInvoiceDto {
   fileNames?: string[];
   salesPartnersId?: string;
   salesPartner?: { id?: string };
+  /** Credit / payment threshold applied when converting to an order. */
+  @IsOptional()
+  @IsEnum(CreditTerm)
+  creditTerm?: CreditTerm;
   items: CreateProformaInvoiceItemDto[];
 }

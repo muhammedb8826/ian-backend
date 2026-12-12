@@ -12,6 +12,7 @@ import { Customer } from './customer.entity';
 import { SalesPartner } from './sales-partner.entity';
 import { Order } from './order.entity';
 import { ProformaInvoiceItem } from './proforma-invoice-item.entity';
+import { CreditTerm } from '../enums/credit-term.enum';
 
 @Entity('proforma_invoices')
 export class ProformaInvoice {
@@ -82,6 +83,17 @@ export class ProformaInvoice {
 
   @Column({ type: 'datetime', nullable: true })
   pricesLockedAt: Date;
+
+  /**
+   * Payment / credit threshold carried into the order on convert.
+   * full_credit | advance_30 | advance_50 | full_payment
+   */
+  @Column({
+    type: 'enum',
+    enum: CreditTerm,
+    default: CreditTerm.FULL_PAYMENT,
+  })
+  creditTerm: CreditTerm;
 
   @CreateDateColumn()
   createdAt: Date;

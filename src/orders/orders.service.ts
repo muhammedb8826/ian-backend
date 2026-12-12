@@ -62,15 +62,20 @@ export class OrdersService {
     paymentTermData: {
       creditTerm?: string | CreditTerm;
       forcePayment?: boolean;
-    },
+    } | null
+      | undefined,
     customerType?: CustomerType | string | null,
   ): CreditTerm {
     if (paymentTermData?.creditTerm) {
       return normalizeCreditTerm(paymentTermData.creditTerm);
     }
-    if (paymentTermData?.forcePayment !== undefined) {
-      return creditTermFromLegacyForcePayment(paymentTermData.forcePayment);
-    }
+    // Legacy: only forcePayment=true maps to full_payment.
+    // forcePayment=false must not silently unlock full_credit (0%).
+    const fromForce = creditTermFromLegacyForcePayment(
+      paymentTermData?.forcePayment,
+    );
+    if (fromForce) return fromForce;
+
     return customerType === CustomerType.COMPANY
       ? CreditTerm.ADVANCE_50
       : CreditTerm.FULL_PAYMENT;
@@ -337,22 +342,36 @@ export class OrdersService {
       // Stock reduction is now handled when status changes to "Printed" in the order items service
       // Removed stock reduction from order creation
 
-      // Handle payment term - support both array and object formats
-      let paymentTermData = createOrderDto.paymentTerm;
+      // Payment term is REQUIRED — never create an order without credit/payment terms
+      // (missing row previously skipped all design/delivery gates silently).
+      let paymentTermData = createOrderDto.paymentTerm as any;
       if (Array.isArray(paymentTermData)) {
-        paymentTermData = paymentTermData[0]; // Take the first item if it's an array
+        paymentTermData = paymentTermData[0];
+      }
+      if (!paymentTermData) {
+        paymentTermData = {
+          totalAmount: 0,
+          remainingAmount: createOrderDto.grandTotal,
+          transactions: [],
+        };
       }
 
-      if (paymentTermData) {
-        const hasTransactions = paymentTermData.transactions && paymentTermData.transactions.length > 0;
-        const remainingAmount = parseFloat((paymentTermData.remainingAmount || 0).toString());
-        
-        // Determine status based on transactions and remaining amount
+      {
+        const hasTransactions =
+          paymentTermData.transactions && paymentTermData.transactions.length > 0;
+        const remainingAmount =
+          paymentTermData.remainingAmount != null
+            ? parseFloat(paymentTermData.remainingAmount.toString())
+            : parseFloat((createOrderDto.grandTotal || 0).toString());
+
         let paymentStatus = 'Not Paid';
         if (hasTransactions) {
           if (remainingAmount === 0) {
             paymentStatus = 'Fully Paid';
-          } else if (remainingAmount > 0 && remainingAmount < createOrderDto.grandTotal) {
+          } else if (
+            remainingAmount > 0 &&
+            remainingAmount < createOrderDto.grandTotal
+          ) {
             paymentStatus = 'Partially Paid';
           }
         }
@@ -368,13 +387,14 @@ export class OrdersService {
           remainingAmount: remainingAmount,
           status: paymentStatus,
           creditTerm,
-          // Keep legacy column in sync for older clients during transition.
           forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
         });
 
-        const savedPaymentTerm = await queryRunner.manager.save(PaymentTerm, paymentTerm);
+        const savedPaymentTerm = await queryRunner.manager.save(
+          PaymentTerm,
+          paymentTerm,
+        );
 
-        // Create payment transactions if provided (skip zero-amount placeholders)
         if (hasTransactions) {
           const paymentTransactions = paymentTermData.transactions
             .filter(
@@ -883,21 +903,35 @@ export class OrdersService {
         }
       }
 
-      // Handle payment term
-      if (paymentTerm) {
-        const paymentTermData = Array.isArray(paymentTerm) ? paymentTerm[0] : paymentTerm;
+      // Handle payment term — always ensure a row exists (gates require it)
+      {
+        const paymentTermData = paymentTerm
+          ? Array.isArray(paymentTerm)
+            ? paymentTerm[0]
+            : paymentTerm
+          : {
+              totalAmount: 0,
+              remainingAmount: orderData.grandTotal ?? existingOrder.grandTotal,
+              transactions: [],
+            };
         const existingPaymentTerm = Array.isArray(existingOrder.paymentTerm)
           ? existingOrder.paymentTerm[0]
           : existingOrder.paymentTerm;
 
-        const hasTransactions = paymentTermData.transactions && paymentTermData.transactions.length > 0;
-        const remainingAmount = parseFloat((paymentTermData.remainingAmount || 0).toString());
+        const hasTransactions =
+          paymentTermData.transactions && paymentTermData.transactions.length > 0;
+        const remainingAmount = parseFloat(
+          (paymentTermData.remainingAmount ?? orderData.grandTotal ?? 0).toString(),
+        );
 
         let paymentStatus = 'Not Paid';
         if (hasTransactions) {
           if (remainingAmount === 0) {
             paymentStatus = 'Fully Paid';
-          } else if (remainingAmount > 0 && remainingAmount < orderData.grandTotal) {
+          } else if (
+            remainingAmount > 0 &&
+            remainingAmount < (orderData.grandTotal ?? existingOrder.grandTotal)
+          ) {
             paymentStatus = 'Partially Paid';
           }
         }
@@ -913,7 +947,6 @@ export class OrdersService {
         );
 
         if (existingPaymentTerm?.id) {
-          // Update existing payment term
           await queryRunner.manager.update(PaymentTerm, existingPaymentTerm.id, {
             orderId: id,
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
@@ -924,10 +957,10 @@ export class OrdersService {
           });
           paymentTermIdToUse = existingPaymentTerm.id;
 
-          // Replace existing transactions
-          await queryRunner.manager.delete(PaymentTransaction, { paymentTermId: paymentTermIdToUse });
+          await queryRunner.manager.delete(PaymentTransaction, {
+            paymentTermId: paymentTermIdToUse,
+          });
         } else {
-          // Create new payment term
           const created = await queryRunner.manager.save(PaymentTerm, {
             orderId: id,
             totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),

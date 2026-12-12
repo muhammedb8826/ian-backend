@@ -566,10 +566,12 @@ export class OrderItemsService {
       const orderPayment = await queryRunner.manager.findOne(PaymentTerm, {
         where: { orderId: orderItem.orderId },
       });
-      if (
-        orderPayment &&
-        !canDeliver(orderPayment.remainingAmount, orderPayment.creditTerm)
-      ) {
+      if (!orderPayment) {
+        throw new ConflictException(
+          'Order has no payment/credit terms. Assign a credit term before delivery.',
+        );
+      }
+      if (!canDeliver(orderPayment.remainingAmount, orderPayment.creditTerm)) {
         throw new ConflictException(
           `Payment is not completed. Cannot deliver order with outstanding payment of ${orderPayment.remainingAmount}. Full payment is required for this credit term.`,
         );
@@ -707,34 +709,38 @@ export class OrderItemsService {
           relations: ['order'],
         });
 
-        if (orderPayment) {
-          const paidAmount = Number(orderPayment.totalAmount) || 0;
-          const remainingAmount = Number(orderPayment.remainingAmount) || 0;
-          const grandTotal =
-            Number(orderPayment.order?.grandTotal) ||
-            paidAmount + remainingAmount;
-          const creditTerm = orderPayment.creditTerm;
-          const required = requiredPercentForCreditTerm(creditTerm);
+        if (!orderPayment) {
+          throw new ConflictException(
+            'Order has no payment/credit terms. Assign a credit term before changing status.',
+          );
+        }
 
-          if (
-            nextStatus === 'Delivered' &&
-            !canDeliver(remainingAmount, creditTerm)
-          ) {
-            throw new ConflictException(
-              `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}. Full payment is required for this credit term.`,
-            );
-          }
+        const paidAmount = Number(orderPayment.totalAmount) || 0;
+        const remainingAmount = Number(orderPayment.remainingAmount) || 0;
+        const grandTotal =
+          Number(orderPayment.order?.grandTotal) ||
+          paidAmount + remainingAmount;
+        const creditTerm = orderPayment.creditTerm;
+        const required = requiredPercentForCreditTerm(creditTerm);
 
-          const allowWithoutAdvance = new Set(['Received', 'Rejected']);
-          if (
-            nextStatus !== 'Delivered' &&
-            !allowWithoutAdvance.has(nextStatus) &&
-            !canStartDesign(paidAmount, grandTotal, creditTerm)
-          ) {
-            throw new ConflictException(
-              `Payment advance not met. Cannot change status to "${nextStatus}" until at least ${required}% of the job price is received (current credit term).`,
-            );
-          }
+        if (
+          nextStatus === 'Delivered' &&
+          !canDeliver(remainingAmount, creditTerm)
+        ) {
+          throw new ConflictException(
+            `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}. Full payment is required for this credit term.`,
+          );
+        }
+
+        const allowWithoutAdvance = new Set(['Received', 'Rejected']);
+        if (
+          nextStatus !== 'Delivered' &&
+          !allowWithoutAdvance.has(nextStatus) &&
+          !canStartDesign(paidAmount, grandTotal, creditTerm)
+        ) {
+          throw new ConflictException(
+            `Payment advance not met. Cannot change status to "${nextStatus}" until at least ${required}% of the job price is received (current credit term).`,
+          );
         }
       }
 

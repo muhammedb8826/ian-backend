@@ -62,7 +62,21 @@ export const canDeliver = (
   return true;
 };
 
+/**
+ * Legacy mapping: only forcePayment=true means full_payment.
+ * forcePayment=false must NOT silently unlock full_credit (0%) —
+ * callers should fall through to an explicit creditTerm or customer default.
+ */
 export const creditTermFromLegacyForcePayment = (
   forcePayment?: boolean | null,
+): CreditTerm | null => {
+  if (forcePayment === true) return CreditTerm.FULL_PAYMENT;
+  return null;
+};
+
+export const defaultCreditTermForCustomerType = (
+  customerType?: string | null,
 ): CreditTerm =>
-  forcePayment ? CreditTerm.FULL_PAYMENT : CreditTerm.FULL_CREDIT;
+  String(customerType || '').toLowerCase() === 'company'
+    ? CreditTerm.ADVANCE_50
+    : CreditTerm.FULL_PAYMENT;

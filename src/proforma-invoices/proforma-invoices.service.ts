@@ -8,11 +8,16 @@ import { DataSource, Repository } from 'typeorm';
 import { ProformaInvoice } from 'src/entities/proforma-invoice.entity';
 import { ProformaInvoiceItem } from 'src/entities/proforma-invoice-item.entity';
 import { Pricing } from 'src/entities/pricing.entity';
+import { Customer } from 'src/entities/customer.entity';
 import { CreateProformaInvoiceDto } from './dto/create-proforma-invoice.dto';
 import { UpdateProformaInvoiceDto } from './dto/update-proforma-invoice.dto';
 import { CreateProformaInvoiceItemDto } from './dto/create-proforma-invoice-item.dto';
 import { OrdersService } from 'src/orders/orders.service';
 import { CreateOrderDto } from 'src/orders/dto/create-order.dto';
+import {
+  defaultCreditTermForCustomerType,
+  normalizeCreditTerm,
+} from 'src/common/credit-term.util';
 
 /**
  * Supervisor gate: create → PendingApproval → Approved → (Sent) → Accepted → Converted
@@ -42,6 +47,8 @@ export class ProformaInvoicesService {
     private readonly proformaItemRepository: Repository<ProformaInvoiceItem>,
     @InjectRepository(Pricing)
     private readonly pricingRepository: Repository<Pricing>,
+    @InjectRepository(Customer)
+    private readonly customerRepository: Repository<Customer>,
     private readonly ordersService: OrdersService,
     private readonly dataSource: DataSource,
   ) {}
@@ -95,19 +102,41 @@ export class ProformaInvoicesService {
     totalAmount?: number | string | null;
     unitPrice?: number | string | null;
     quantity?: number | string | null;
+    unit?: number | string | null;
+    width?: number | string | null;
+    height?: number | string | null;
+    pricing?: { sellingPrice?: number | string | null } | null;
   }): number {
     const total = parseFloat((item.totalAmount ?? 0).toString());
     if (Number.isFinite(total) && total > 0) return total;
 
-    const unit = parseFloat((item.unitPrice ?? 0).toString());
+    const unitPrice = parseFloat((item.unitPrice ?? 0).toString());
     const qty = parseFloat((item.quantity ?? 0).toString());
-    if (Number.isFinite(unit) && unit > 0) {
+    if (Number.isFinite(unitPrice) && unitPrice > 0) {
       if (Number.isFinite(qty) && qty > 1) {
         // Ambiguous legacy: if totalAmount was never stored, treat unitPrice as
         // true unit price when qty > 1.
-        return parseFloat((unit * qty).toFixed(4));
+        return parseFloat((unitPrice * qty).toFixed(4));
       }
-      return unit;
+      return unitPrice;
+    }
+
+    // Recover from catalog when UI saved 0 (locked Accepted with empty prices)
+    const rate = parseFloat((item.pricing?.sellingPrice ?? 0).toString());
+    if (Number.isFinite(rate) && rate > 0) {
+      const areaUnit = parseFloat((item.unit ?? 0).toString());
+      if (Number.isFinite(areaUnit) && areaUnit > 0) {
+        return parseFloat((areaUnit * rate).toFixed(4));
+      }
+      const w = parseFloat((item.width ?? 0).toString());
+      const h = parseFloat((item.height ?? 0).toString());
+      if (w > 0 && h > 0 && qty > 0) {
+        return parseFloat((w * h * qty * rate).toFixed(4));
+      }
+      if (qty > 0) {
+        return parseFloat((qty * rate).toFixed(4));
+      }
+      return rate;
     }
 
     return 0;
@@ -124,13 +153,16 @@ export class ProformaInvoicesService {
         ? parseFloat(item.listUnitPrice.toString())
         : NaN;
 
-    if (Number.isNaN(listUnitPrice)) {
+    // Treat missing or explicit 0 as "resolve from catalog" (UI often sends 0)
+    if (Number.isNaN(listUnitPrice) || listUnitPrice <= 0) {
       const pricing = await this.pricingRepository.findOne({
         where: { id: item.pricingId },
       });
-      listUnitPrice = pricing
+      const catalog = pricing
         ? parseFloat((pricing.sellingPrice || 0).toString())
-        : quotedUnitPrice;
+        : 0;
+      listUnitPrice =
+        catalog > 0 ? catalog : quotedUnitPrice > 0 ? quotedUnitPrice : 0;
     }
 
     const isPriceOverridden =
@@ -230,6 +262,17 @@ export class ProformaInvoicesService {
     }
     this.validateItems(dto.items);
 
+    const customer = await this.customerRepository.findOne({
+      where: { id: dto.customerId },
+    });
+    if (!customer) {
+      throw new BadRequestException('Customer not found');
+    }
+
+    const creditTerm = dto.creditTerm
+      ? normalizeCreditTerm(dto.creditTerm)
+      : defaultCreditTermForCustomerType(customer.customerType);
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -253,6 +296,7 @@ export class ProformaInvoicesService {
         salesPartnersId: dto.salesPartnersId || dto.salesPartner?.id || null,
         pricesLocked: false,
         pricesLockedAt: null,
+        creditTerm,
       });
 
       const saved = await queryRunner.manager.save(ProformaInvoice, proforma);
@@ -357,6 +401,9 @@ export class ProformaInvoicesService {
         dto.salesPartnersId ||
         dto.salesPartner?.id ||
         existing.salesPartnersId;
+      if (dto.creditTerm) {
+        existing.creditTerm = normalizeCreditTerm(dto.creditTerm);
+      }
 
       // Revising a rejected quote returns it to PendingApproval (or Draft/Sent)
       if (existing.status === 'Rejected') {
@@ -459,11 +506,55 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Cannot accept a proforma with no items');
     }
 
+    const lineAmounts = existing.items.map((item) =>
+      this.resolveLineAmount(item),
+    );
+    const computedTotal = lineAmounts.reduce((sum, amount) => sum + amount, 0);
+    if (computedTotal <= 0) {
+      throw new BadRequestException(
+        'Cannot accept a proforma with zero line totals. Set prices before accepting.',
+      );
+    }
+
+    // Sync header + line snapshots before locking so convert never sees zeros
+    for (let i = 0; i < existing.items.length; i++) {
+      const amount = lineAmounts[i];
+      if (!(parseFloat((existing.items[i].totalAmount || 0).toString()) > 0)) {
+        existing.items[i].totalAmount = amount;
+      }
+      if (!(parseFloat((existing.items[i].unitPrice || 0).toString()) > 0)) {
+        existing.items[i].unitPrice = amount;
+      }
+      if (!(parseFloat((existing.items[i].listUnitPrice || 0).toString()) > 0)) {
+        const catalog = parseFloat(
+          (existing.items[i].pricing?.sellingPrice || 0).toString(),
+        );
+        existing.items[i].listUnitPrice = catalog > 0 ? catalog : amount;
+      }
+      await this.proformaItemRepository.save(existing.items[i]);
+    }
+
+    const headerTotal =
+      parseFloat((existing.totalAmount || 0).toString()) > 0
+        ? parseFloat(existing.totalAmount.toString())
+        : computedTotal;
+    const headerTax =
+      parseFloat((existing.tax || 0).toString()) > 0
+        ? parseFloat(existing.tax.toString())
+        : parseFloat((headerTotal * 0.15).toFixed(2));
+    const headerGrand =
+      parseFloat((existing.grandTotal || 0).toString()) > 0
+        ? parseFloat(existing.grandTotal.toString())
+        : parseFloat((headerTotal + headerTax).toFixed(2));
+
     const now = new Date();
     existing.status = 'Accepted';
     existing.acceptedAt = now;
     existing.pricesLocked = true;
     existing.pricesLockedAt = now;
+    existing.totalAmount = headerTotal;
+    existing.tax = headerTax;
+    existing.grandTotal = headerGrand;
     await this.proformaRepository.save(existing);
     return this.findOne(id);
   }
@@ -544,8 +635,33 @@ export class ProformaInvoicesService {
     const computedTotal = lineAmounts.reduce((sum, amount) => sum + amount, 0);
     if (computedTotal <= 0) {
       throw new BadRequestException(
-        'Cannot convert a proforma with zero line totals. Edit prices before accepting.',
+        'Cannot convert a proforma with zero line totals. Reject/reopen to set prices, or ensure catalog pricing exists for the lines.',
       );
+    }
+
+    // Persist recovered line amounts when locked rows were saved as 0
+    for (let i = 0; i < proforma.items.length; i++) {
+      const amount = lineAmounts[i];
+      const item = proforma.items[i];
+      let dirty = false;
+      if (!(parseFloat((item.totalAmount || 0).toString()) > 0) && amount > 0) {
+        item.totalAmount = amount;
+        dirty = true;
+      }
+      if (!(parseFloat((item.unitPrice || 0).toString()) > 0) && amount > 0) {
+        item.unitPrice = amount;
+        dirty = true;
+      }
+      if (
+        !(parseFloat((item.listUnitPrice || 0).toString()) > 0) &&
+        item.pricing?.sellingPrice
+      ) {
+        item.listUnitPrice = parseFloat(item.pricing.sellingPrice.toString());
+        dirty = true;
+      }
+      if (dirty) {
+        await this.proformaItemRepository.save(item);
+      }
     }
 
     const headerTotal =
@@ -643,8 +759,9 @@ export class ProformaInvoicesService {
       paymentTerm: {
         totalAmount: 0,
         remainingAmount: headerGrand,
-        creditTerm: 'advance_50',
-        forcePayment: false,
+        creditTerm:
+          proforma.creditTerm ||
+          defaultCreditTermForCustomerType(proforma.customer?.customerType),
         transactions: [],
       } as any,
     };
