@@ -1,0 +1,71 @@
+--- a/src/components/order/OrderDetailsPage.tsx
++++ b/src/components/order/OrderDetailsPage.tsx
+@@ -1692,8 +1692,9 @@
+ 
+   const orderStatusLabel = orderInfo.status || order?.status || "Pending";
+   const lineCount = formData?.length || order?.orderItems?.length || 0;
+   const handoff = order?.handoff;
++  const showConfirmation = order?.nextDepartment === "Finance (Gate 2)" && !!handoff?.released && !handoff.confirmed;
+   const nextDept =
+     order?.nextDepartment ||
+     (!order?.adminApproval
+       ? "Supervisor"
+@@ -1738,9 +1739,9 @@
+                 {handoff?.released
+                   ? "Gate 1 released"
+                   : "Gate 1 pending"}
+               </span>
+-              <span
++              {(showConfirmation || handoff?.confirmed) && (<span
+                 className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                   handoff?.confirmed
+                     ? "bg-success/10 text-success"
+                     : "bg-meta-8/10 text-meta-8"
+@@ -1748,9 +1749,9 @@
+               >
+                 {handoff?.confirmed
+                   ? "Gate 2 confirmed"
+                   : "Gate 2 pending"}
+-              </span>
++              </span>)}
+             </div>
+             <p className="mt-1 text-sm text-body-color">
+               {customerSearch.fullName || order?.customer?.fullName || "No customer"}
+               {orderInfo.orderSource ? ` · ${orderInfo.orderSource}` : ""}
+@@ -3013,9 +3014,9 @@
+                         {handoff?.released
+                           ? "Gate 1 already released"
+                           : "Sign Gate 1 — release to design"}
+                       </button>
+-                      <button
++                      {showConfirmation && (<button
+                         type="button"
+                         disabled={
+                           isFinancing ||
+                           !handoff?.released ||
+@@ -3023,23 +3024,15 @@
+                         }
+                         onClick={() => handleFinanceAction(true)}
+                         className="rounded bg-meta-3 px-4 py-2 font-medium text-white hover:bg-opacity-90 disabled:opacity-50"
+                       >
+-                        {handoff?.confirmed
+-                          ? "Gate 2 already confirmed"
+-                          : "Sign Gate 2 — confirm for delivery"}
+-                      </button>
++                        Confirm payment for delivery
++                      </button>)}
+                       {!order?.adminApproval && (
+                         <p className="w-full text-sm text-warning">
+                           Supervisor must approve before Finance can sign.
+                         </p>
+                       )}
+-                      {handoff?.released && !handoff?.confirmed && (
+-                        <p className="w-full text-sm text-body">
+-                          Gate 2 unlocks after QC is complete and the credit
+-                          term balance rules are met. Re-sign when ready.
+-                        </p>
+-                      )}
+                     </div>
+                   )}
+                 </div>
+               )}

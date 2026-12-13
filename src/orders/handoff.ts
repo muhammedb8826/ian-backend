@@ -28,7 +28,28 @@ export function checkCustomer(order:Order,customerId:string){
  if(!customerId||order.customerId!==customerId||order.handoff&&order.handoff.customerId!==customerId)throw new ConflictException('Customer mismatch. Return this order to the supervisor.');
 }
 export function complete(lines:OrderItems[]){
- return lines.length>0&&lines.every(l=>l.quantity>0&&l.quantityQualityControlled>=l.quantity&&l.quantityProduced>=l.quantity)
+ return lines.length > 0 && lines.every(line => {
+   const quantity = Number(line.quantity);
+   return quantity > 0 && Number(line.quantityProduced) >= quantity - 1e-9 &&
+     Number(line.quantityQualityControlled) >= quantity - 1e-9;
+ });
+}
+
+export function financeAction(order: Order, lines: OrderItems[], sign: boolean, user: Staff) {
+  if (!sign) {
+    allowPerm(user, 'jobs.payment', 'payments.manage');
+    return 'payment';
+  }
+  if (!order.handoff?.released) {
+    allowPerm(user, 'jobs.release', 'payments.manage');
+    return 'release';
+  }
+  allowPerm(user, 'jobs.confirm', 'payments.manage');
+  if (order.handoff.confirmed) throw new ConflictException('Delivery already confirmed');
+  if (!complete(lines)) {
+    throw new ConflictException('Finish production and quality control for every line before Finance confirms delivery');
+  }
+  return 'confirm';
 }
 export function requireRelease(order:Order,delivery=false){
  checkCustomer(order,order.customerId);
@@ -56,7 +77,7 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  if(needsPrint)return 'Production';
  const needsQc=items.some(l=>qty(l.quantityQualityControlled)<Math.min(qty(l.quantity),qty(l.quantityProduced))-1e-9);
  if(needsQc)return 'Quality Control';
- if(!order.handoff?.confirmed)return 'Finance (Gate 2)';
+ if(!order.handoff?.confirmed)return 'Production';
  return 'Reception (Delivery)';
 }
 const cents=(n:number)=>Math.round(n*100);
@@ -71,6 +92,7 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  if(!pi&&!order.handoff?.request)throw new ConflictException('A customer request or approved proforma is required');
  const term=await m.findOneOrFail(PaymentTerm,{where:{orderId:id},lock});
  const lines=await m.findBy(OrderItems,{orderId:id});
+ const action = financeAction(order, lines, body.sign === true, user);
  const existing=await m.findBy(PaymentTransaction,{paymentTermId:term.id});
  const transactions=body.transactions;
  if(!Array.isArray(transactions)||existing.some(t=>!transactions.some(row=>row.id===t.id)))throw new ConflictException('Payment history changed. Refresh the order first.');
@@ -100,13 +122,14 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  term.totalAmount=paid/100;term.remainingAmount=(total-paid)/100;
  term.status=paid===total?'Fully Paid':paid?'Partially Paid':'Not Paid';
  await m.save(term);
- const finish=complete(lines);
- const release=canStartDesign(paid,total,term.creditTerm);
- const confirm=finish&&release&&canDeliver(term.remainingAmount,term.creditTerm);
- if(body.sign&&(!release||finish&&!confirm))throw new ConflictException(finish?'Collect the remaining balance before delivery':'Requires '+requiredPercentForCreditTerm(term.creditTerm)+'% before design');
- const sign=body.sign===true;
- record(order,user,(sign?(finish?'Confirmed for delivery':'Verified request and released to design'):'Recorded payment')+' / '+term.creditTerm+' / ETB '+term.totalAmount+' paid');
- if(sign){order.handoff.released=true;if(finish)order.handoff.confirmed=true}
+ if(action==='release'&&!canStartDesign(paid,total,term.creditTerm))
+   throw new ConflictException('Requires '+requiredPercentForCreditTerm(term.creditTerm)+'% before design');
+ if(action==='confirm'&&!canDeliver(term.remainingAmount,term.creditTerm))
+   throw new ConflictException('Collect the remaining balance before delivery');
+ const labels={release:'Verified request and released to design',confirm:'Confirmed for delivery',payment:'Recorded payment'};
+ record(order,user,labels[action]+' / '+term.creditTerm+' / ETB '+term.totalAmount+' paid');
+ if(action==='release')order.handoff.released=true;
+ if(action==='confirm')order.handoff.confirmed=true;
  await m.save(order);
  const paidPercent=total>0?Math.min(100,(paid/total)*100):100;
  return {
