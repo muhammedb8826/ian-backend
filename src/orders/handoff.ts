@@ -1,3 +1,4 @@
+import {requirePaymentMethod} from '../common/payment-method';
 import {BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
 import {EntityManager} from 'typeorm';
 import {Order} from '../entities/order.entity';
@@ -116,6 +117,7 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  if(old&&old.status.toLowerCase()==='paid'){
  if(status!=='Paid'||amount!==cents(old.amount)||row.paymentMethod!==old.paymentMethod||row.reference!==old.reference)throw new ConflictException('Posted receipts cannot be edited');
  }else{
+ await requirePaymentMethod(m,row.paymentMethod);
  await m.save(PaymentTransaction,{id:old?.id,paymentTermId:term.id,date,amount:amount/100,paymentMethod:row.paymentMethod,status,reference:row.reference?.trim()||old?.reference||order.series+'-'+(existing.length+(++added)),description:row.description||''});
  }
  if(status==='Paid')paid+=amount;

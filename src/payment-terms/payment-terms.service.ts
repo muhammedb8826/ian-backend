@@ -129,7 +129,7 @@ export class PaymentTermsService {
       gates: {
         design: 'Paid % of grand total must meet the term threshold before design/status advance',
         delivery:
-          'full_payment requires remaining ≈ 0 before delivery; other terms allow outstanding balance',
+          'Only full credit allows delivery with an outstanding balance. Finance must confirm every delivery.',
       },
     };
   }
@@ -142,6 +142,7 @@ export class PaymentTermsService {
     take?: number;
     creditTerm?: string;
     search?: string;
+    balance?: string;
   }) {
     const skip = Number(opts.skip) || 0;
     const take = Math.min(Number(opts.take) || 20, 100);
@@ -154,6 +155,10 @@ export class PaymentTermsService {
       .skip(skip)
       .take(take);
 
+    if(opts.balance==='open'||opts.balance==='settled'){
+      qb.andWhere('ord.adminApproval = true').andWhere('pt.creditTerm = :credit',{credit:CreditTerm.FULL_CREDIT})
+        .andWhere(opts.balance==='open'?'pt.remainingAmount > 0':'pt.remainingAmount = 0');
+    }
     if (opts.creditTerm) {
       qb.andWhere('pt.creditTerm = :creditTerm', {
         creditTerm: normalizeCreditTerm(opts.creditTerm),

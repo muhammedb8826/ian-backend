@@ -1,3 +1,4 @@
+import {requirePaymentMethod} from '../common/payment-method';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -24,8 +25,8 @@ export class PurchasesService {
   async create(createPurchaseDto: CreatePurchaseDto) {
     const { vendorId, purchaserId, ...purchaseData } = createPurchaseDto;
     
+    await requirePaymentMethod(this.purchaseRepository.manager,purchaseData.paymentMethod);
     try {
-      // Create the purchase
       const purchase = this.purchaseRepository.create({
         series: purchaseData.series,
         status: purchaseData.status,
@@ -169,6 +170,7 @@ export class PurchasesService {
     }
 
     // Extract existing item IDs for comparison
+    if(purchaseData.paymentMethod!==undefined&&purchaseData.paymentMethod!==existingPurchase.paymentMethod) await requirePaymentMethod(this.purchaseRepository.manager,purchaseData.paymentMethod);
     const existingItemIds = existingPurchase.purchaseItems.map(item => item.id);
     const newItemIds = purchaseItems.map(item => item.id).filter(Boolean);
 

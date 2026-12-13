@@ -1,3 +1,4 @@
+import {requirePaymentMethod} from '../common/payment-method';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -13,6 +14,7 @@ export class CommissionTransactionsService {
   ) {}
 
   async create(createCommissionTransactionDto: CreateCommissionTransactionDto) {
+    await requirePaymentMethod(this.commissionTransactionRepository.manager,createCommissionTransactionDto.paymentMethod);
     try {
       const commissionTransaction = this.commissionTransactionRepository.create({
         commissionId: createCommissionTransactionDto.commissionId,
@@ -75,6 +77,7 @@ export class CommissionTransactionsService {
       throw new NotFoundException(`Commission Transaction with ID ${id} not found`);
     }
 
+    if(updateCommissionTransactionDto.paymentMethod!==undefined && commissionTransaction.paymentMethod!==updateCommissionTransactionDto.paymentMethod)await requirePaymentMethod(this.commissionTransactionRepository.manager,updateCommissionTransactionDto.paymentMethod);
     await this.commissionTransactionRepository.update(id, {
       date: new Date(updateCommissionTransactionDto.date),
       paymentMethod: updateCommissionTransactionDto.paymentMethod,

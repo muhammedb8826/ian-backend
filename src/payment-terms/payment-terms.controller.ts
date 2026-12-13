@@ -38,18 +38,20 @@ export class PaymentTermsController {
   }
 
   /** Credit module: open jobs with paid% vs required threshold. */
+  @RequirePermissions('settings.manage','payments.manage','jobs.payment','jobs.release','jobs.confirm')
   @Get('credit/jobs')
   creditJobs(
     @Query('page') page = 1,
     @Query('limit') limit = 20,
     @Query('creditTerm') creditTerm?: string,
     @Query('search') search?: string,
+    @Query('balance') balance?: string,
   ) {
     const skip = (Number(page) - 1) * Number(limit);
     return this.paymentTermsService.getCreditJobs({
       skip,
       take: Number(limit),
-      creditTerm,
+      balance, creditTerm,
       search,
     });
   }

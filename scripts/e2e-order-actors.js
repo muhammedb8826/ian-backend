@@ -120,16 +120,25 @@ async function run() {
         await call(roles, 'post', 'signin', { email, password })
       ).tokens.accessToken;
     }
-    const { ReceptionDelivery1791000000000 } = require('../src/migrations/1791000000000-ReceptionDelivery');
+    const {
+      ReceptionDelivery1791000000000,
+    } = require('../src/migrations/1791000000000-ReceptionDelivery');
     const migration = new ReceptionDelivery1791000000000();
     const runner = db.createQueryRunner();
     try {
-      const deliveryRoles = async () => (await runner.query(
-        "SELECT r.code FROM rbac_role r JOIN rbac_role_permission rp ON r.id=rp.roleId JOIN rbac_permission p ON p.id=rp.permissionId WHERE p.code='jobs.deliver' ORDER BY r.code"
-      )).map(row=>row.code);
+      const deliveryRoles = async () =>
+        (
+          await runner.query(
+            "SELECT r.code FROM rbac_role r JOIN rbac_role_permission rp ON r.id=rp.roleId JOIN rbac_permission p ON p.id=rp.permissionId WHERE p.code='jobs.deliver' ORDER BY r.code",
+          )
+        ).map((row) => row.code);
       assert.deepEqual(await deliveryRoles(), [R]);
+      const {
+        PaymentMethods1792000000000,
+      } = require('../src/migrations/1792000000000-PaymentMethods');
+      await new PaymentMethods1792000000000().up(runner);
       await migration.down(runner);
-      assert.deepEqual(await deliveryRoles(), [A,S]);
+      assert.deepEqual(await deliveryRoles(), [A, S]);
       await migration.up(runner);
       await migration.up(runner);
       assert.deepEqual(await deliveryRoles(), [R]);
@@ -251,12 +260,13 @@ async function run() {
       finance.transactions = (await state()).paymentTerm[0].transactions;
       await sign(true);
       await call(D, 'patch', item, design);
-      assert.equal((await state()).nextDepartment,'Production');
-      const queue = async () => (await call(O,'get','orders/all')).find(job=>job.id===order.id);
-      const details = () => call(O,'get','order-items/'+order.id);
-      if (creditTerm==='advance_30'){
-        assert.equal(await queue(),undefined);
-        assert.equal((await details()).length,0);
+      assert.equal((await state()).nextDepartment, 'Production');
+      const queue = async () =>
+        (await call(O, 'get', 'orders/all')).find((job) => job.id === order.id);
+      const details = () => call(O, 'get', 'order-items/' + order.id);
+      if (creditTerm === 'advance_30') {
+        assert.equal(await queue(), undefined);
+        assert.equal((await details()).length, 0);
       }
       const print = (deny = false) =>
         call(O, 'post', item + '/record-print', { mode: 'ALL' }, deny);
@@ -266,8 +276,8 @@ async function run() {
           machineId: [machineId],
           userId: ids[O],
         });
-      assert.equal((await queue()).orderItems[0].id,order.orderItems[0].id);
-      assert.equal((await details())[0].status,'Edited');
+      assert.equal((await queue()).orderItems[0].id, order.orderItems[0].id);
+      assert.equal((await details())[0].status, 'Edited');
       await print(true);
       const stock = async () =>
         Number((await repo('items').findOneByOrFail({ id: itemId })).quantity);
@@ -286,9 +296,15 @@ async function run() {
       const issue = 'sale-items/' + sale.saleItems[0].id;
       await call(W, 'patch', issue, { ...request, status: 'Stocked-out' });
       assert.equal(await stock(), initial - 2);
-      await call(R, 'post', item + '/record-print', {mode:'ALL'}, true);
+      await call(R, 'post', item + '/record-print', { mode: 'ALL' }, true);
       await print();
-      await call(R, 'post', item + '/record-quality-control', {additionalQuantity:1}, true);
+      await call(
+        R,
+        'post',
+        item + '/record-quality-control',
+        { additionalQuantity: 1 },
+        true,
+      );
       await sign(true);
       const qc = () =>
         call(S, 'post', item + '/record-quality-control', {
@@ -337,6 +353,49 @@ async function run() {
         final.handoff.history.map((e) => e.role).join(','),
       );
       if (creditTerm === 'full_credit') {
+        const jobs = async (balance) =>
+          (await call(F, 'get', 'payment-terms/credit/jobs?balance=' + balance))
+            .jobs;
+        assert.equal((await jobs('open'))[0].remainingAmount, 230);
+        const path = 'payment-methods';
+        await call(F, 'post', path, { name: 'test wallet' }, true);
+        await call(A, 'post', path, { name: 'Test Wallet' });
+        await call(A, 'post', path, { name: 'Test Wallet' }, true);
+        const collect = (amount, method, deny = false) =>
+          call(
+            F,
+            'patch',
+            job + '/finance',
+            {
+              ...finance,
+              sign: false,
+              transactions: [
+                ...finance.transactions,
+                { ...receipt(amount), paymentMethod: method },
+              ],
+            },
+            deny,
+          );
+        await collect(50, 'Unknown', true);
+        assert.equal((await collect(50, 'Test Wallet')).balance, 180);
+        await collect(50, 'Test Wallet', true);
+        finance.transactions = (await state()).paymentTerm[0].transactions;
+        await call(A, 'patch', path, { code: 'Test Wallet', active: false });
+        await collect(10, 'Test Wallet', true);
+        await collect(181, 'cash', true);
+        assert.equal((await jobs('open'))[0].remainingAmount, 180);
+        assert.equal((await collect(180, 'cash')).balance, 0);
+        assert.equal((await jobs('open')).length, 0);
+        assert.equal((await jobs('settled'))[0].orderId, order.id);
+        const settled = await state();
+        assert.equal(settled.status, 'Delivered');
+        assert.equal(settled.handoff.confirmed, true);
+        assert.equal(settled.paymentTerm[0].transactions.length, 2);
+        assert.equal(settled.paymentTerm[0].status, 'Fully Paid');
+        await call(A, 'patch', path, { code: 'Test Wallet', active: true });
+        console.log(
+          'PASS full credit collection, settlement, payment methods and historical receipts',
+        );
         const probe = await call(O, 'post', 'sales', {
           series: 'SEPARATION',
           operatorId: ids[O],

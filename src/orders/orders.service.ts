@@ -1,3 +1,4 @@
+import {requirePaymentMethod} from '../common/payment-method';
 import {productionStatuses,allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -400,6 +401,7 @@ export class OrdersService {
 
         // Create commission transactions if provided
         if (createOrderDto.commission.transactions?.length > 0) {
+          for(const tx of createOrderDto.commission.transactions)await requirePaymentMethod(queryRunner.manager,tx.paymentMethod);
           const commissionTransactions = createOrderDto.commission.transactions.map(transaction =>
             this.commissionTransactionRepository.create({
               commissionId: savedCommission.id,
@@ -902,6 +904,7 @@ export class OrdersService {
 
         // Create commission transactions
         if (commission.transactions?.length > 0) {
+          for(const tx of commission.transactions)await requirePaymentMethod(queryRunner.manager,tx.paymentMethod);
           const commissionTransactions = commission.transactions.map(transaction =>
             this.commissionTransactionRepository.create({
               commissionId: newCommission.id,

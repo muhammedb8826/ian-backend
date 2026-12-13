@@ -37,4 +37,5 @@ export * from './proforma-invoice-item.entity';
 export * from './site-settings.entity';
 export * from './permission.entity';
 export * from './app-role.entity';
-export * from './role-permission.entity'; 
+export * from './role-permission.entity';
+export * from './payment-method.entity';
