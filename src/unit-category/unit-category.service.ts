@@ -39,11 +39,16 @@ export class UnitCategoryService {
     return await this.unitCategoryRepository.save(unitCategory);
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [unitCategories, total] = await this.unitCategoryRepository.findAndCount({
+      where: term ? [
+        { name: term },
+        { description: term },
+      ] : undefined,
       skip: +skip,
       take: +take,
-      order: { createdAt: 'DESC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
       relations: { items: true, uoms: true }
     });
     return { unitCategories, total };

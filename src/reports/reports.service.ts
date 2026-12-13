@@ -125,7 +125,8 @@ export class ReportsService {
       .leftJoinAndSelect('order.commission', 'commission')
       .leftJoinAndSelect('commission.transactions', 'commissionTransactions')
       .orderBy('order.orderDate', 'DESC')
-      .addOrderBy('order.createdAt', 'DESC');
+      .addOrderBy('order.createdAt', 'DESC')
+      .addOrderBy('order.id', 'DESC');
 
     this.applyFilters(queryBuilder, filters);
 

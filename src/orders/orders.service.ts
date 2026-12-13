@@ -461,7 +461,7 @@ export class OrdersService {
     }
   }
 
-  async findAll(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item1?: string, item2?: string, item3?: string) {
+  async findAll(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item1?: string, item2?: string, item3?: string, deliveryDate?: string, paymentStatus?: string) {
     const queryBuilder = this.orderRepository
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')
@@ -479,6 +479,7 @@ export class OrdersService {
       .leftJoinAndSelect('commission.transactions', 'commissionTransactions')
       .leftJoinAndSelect('order.salesPartner', 'salesPartner')
       .orderBy('order.createdAt', 'DESC')
+      .addOrderBy('order.id', 'DESC')
       .skip(Number(skip))
       .take(Number(take));
 
@@ -491,12 +492,13 @@ export class OrdersService {
     }
 
     // Handle date range filter
-    if (startDate && endDate) {
-      queryBuilder.andWhere('order.orderDate BETWEEN :startDate AND :endDate', {
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-      });
+    if (startDate) queryBuilder.andWhere('order.orderDate >= :startDate', { startDate: startDate });
+    if (endDate) queryBuilder.andWhere('order.orderDate < DATE_ADD(DATE(:endDate), INTERVAL 1 DAY)', { endDate: endDate });
+
+    if (deliveryDate) {
+      queryBuilder.andWhere('order.deliveryDate >= :deliveryDate AND order.deliveryDate < DATE_ADD(:deliveryDate, INTERVAL 1 DAY)', { deliveryDate });
     }
+    if (paymentStatus) queryBuilder.andWhere('paymentTerm.status = :paymentStatus', { paymentStatus });
 
     // Collect the provided item names into an array
     const orderItemNames = [item1, item2, item3].filter(Boolean);
@@ -516,50 +518,14 @@ export class OrdersService {
 
     const [orders, total] = await queryBuilder.getManyAndCount();
 
-    // Calculate grand total sum using a separate query for better performance
-    const grandTotalQuery = this.orderRepository
-      .createQueryBuilder('order')
-      .leftJoin('order.customer', 'customer')
-      .leftJoin('order.orderItems', 'orderItems')
-      .leftJoin('orderItems.item', 'orderItemsItem')
-      .leftJoin('orderItems.pricing', 'orderItemsPricing')
-      .leftJoin('orderItems.service', 'orderItemsService')
-      .leftJoin('orderItems.nonStockService', 'orderItemsNonStockService')
-      .leftJoin('order.paymentTerm', 'paymentTerm')
-      .leftJoin('paymentTerm.transactions', 'paymentTransactions')
-      .leftJoin('order.commission', 'commission')
-      .leftJoin('commission.transactions', 'commissionTransactions')
-      .leftJoin('order.salesPartner', 'salesPartner')
-      .select('SUM(order.grandTotal)', 'grandTotalSum');
-
-    // Apply the same filters to the sum query
-    if (search) {
-      grandTotalQuery.where(
-        '(order.id LIKE :search OR order.series LIKE :search OR customer.fullName LIKE :search OR customer.phone LIKE :search OR orderItems.description LIKE :search OR paymentTransactions.reference LIKE :search OR commissionTransactions.reference LIKE :search OR salesPartner.fullName LIKE :search)',
-        { search: `%${search}%` }
-      );
-    }
-
-    if (startDate && endDate) {
-      grandTotalQuery.andWhere('order.orderDate BETWEEN :startDate AND :endDate', {
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-      });
-    }
-
-    if (orderItemNames.length > 0) {
-      const itemConditions = orderItemNames.map((name, index) => 
-        `orderItemsItem.name LIKE :item${index}`
-      ).join(' OR ');
-      
-      grandTotalQuery.andWhere(`(${itemConditions})`);
-      
-      orderItemNames.forEach((name, index) => {
-        grandTotalQuery.setParameter(`item${index}`, `%${name}%`);
-      });
-    }
-
-    const grandTotalResult = await grandTotalQuery.getRawOne();
+    // Count each order once even when it has multiple items or transactions.
+    const matching = queryBuilder.clone().skip(undefined).take(undefined).orderBy()
+      .select('order.id', 'id').addSelect('order.grandTotal', 'amount').distinct(true);
+    const grandTotalResult = await this.orderRepository.manager.createQueryBuilder()
+      .select('SUM(matched.amount)', 'grandTotalSum')
+      .from('(' + matching.getQuery() + ')', 'matched')
+      .setParameters(matching.getParameters())
+      .getRawOne();
     const grandTotalSum = grandTotalResult?.grandTotalSum || 0;
 
     return {

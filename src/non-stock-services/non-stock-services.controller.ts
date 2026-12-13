@@ -15,10 +15,10 @@ export class NonStockServicesController {
 
   @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
+  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10, @Query('search') search?: string) {
     const skip = (page - 1) * limit
     const take = limit
-    return this.nonStockServicesService.findAll(skip, take);
+    return this.nonStockServicesService.findAll(skip, take, search);
   }
 
     @RequirePermissions('catalog.read', 'items.read', 'services.read', 'machines.read')

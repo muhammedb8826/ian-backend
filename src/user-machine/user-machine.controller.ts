@@ -26,10 +26,10 @@ export class UserMachineController {
     'jobs.designProgress',
   )
   @Get()
-  findAll(@Query('page') page: number = 1, @Query('limit') limit: number = 10) {
+  findAll(@Query('page') page: number = 1, @Query('limit') limit: number = 10, @Query('search') search?: string) {
     const skip = (page - 1) * limit;
     const take = limit;
-    return this.userMachineService.getUserMachines(skip, take);
+    return this.userMachineService.getUserMachines(skip, take, search);
   }
 
   @RequirePermissions('settings.manage', 'machines.read', 'operator_stock.read', 'orders.read')

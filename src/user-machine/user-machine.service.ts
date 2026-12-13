@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { UserMachine } from 'src/entities/user-machine.entity';
 
 @Injectable()
@@ -44,8 +44,16 @@ export class UserMachineService {
     }
   }
 
-  async getUserMachines(skip: number, take: number) {
+  async getUserMachines(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [userMachines, total] = await this.userMachineRepository.findAndCount({
+      where: term ? [
+        { user: { first_name: term } },
+        { user: { last_name: term } },
+        { user: { email: term } },
+        { machine: { name: term } },
+      ] : undefined,
+      order: { createdAt: 'DESC', id: 'DESC' },
       skip: Number(skip),
       take: Number(take),
       relations: ['user', 'machine'],

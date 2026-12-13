@@ -2,7 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { CreateFilePathDto } from './dto/create-file-path.dto';
 import { UpdateFilePathDto } from './dto/update-file-path.dto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { FilePath } from 'src/entities/file-path.entity';
 
 @Injectable()
@@ -23,11 +23,17 @@ export class FilePathService {
     }
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [filePaths, total] = await this.filePathRepository.findAndCount({
+      where: term ? [
+        { filePath: term },
+        { fileType: term },
+        { description: term },
+      ] : undefined,
       skip: +skip,
       take: +take,
-      order: { createdAt: 'DESC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
     });
     return { filePaths, total };
   }

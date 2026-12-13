@@ -94,12 +94,8 @@ export class PurchasesService {
     }
 
     // Handle the date range filter
-    if (startDate && endDate) {
-      queryBuilder.andWhere('purchase.orderDate BETWEEN :startDate AND :endDate', {
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-      });
-    }
+    if (startDate) queryBuilder.andWhere('purchase.orderDate >= :startDate', { startDate });
+    if (endDate) queryBuilder.andWhere('purchase.orderDate < DATE_ADD(DATE(:endDate), INTERVAL 1 DAY)', { endDate });
 
     // Collect the provided item names into an array
     const purchaseItemNames = [item1, item2, item3].filter(Boolean);

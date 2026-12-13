@@ -439,6 +439,27 @@ async function run() {
         final.handoff.history.map((e) => e.role).join(','),
       );
       if (creditTerm === 'full_credit') {
+        const list = (query) => call(F, 'get', 'orders?limit=2&' + query);
+        const first = await list('page=1&search=PF-');
+        const second = await list('page=2&search=PF-');
+        assert.equal(first.total, 4);
+        assert.equal(Number(first.grandTotalSum), 920);
+        assert.equal(new Set([...first.orders, ...second.orders].map(row => row.id)).size, 4);
+        const outstanding = await list('paymentStatus=Not%20Paid&search=PF-full');
+        assert.equal(outstanding.total, 1);
+        assert.equal(outstanding.orders[0].id, order.id);
+        assert.equal(Number(outstanding.grandTotalSum), 230);
+        assert.equal((await list('deliveryDate=2000-01-01')).total, 0);
+        assert.equal((await list('endDate=2000-01-01')).total, 0);
+        assert.equal((await list('startDate=2099-01-01')).total, 0);
+        for (const endpoint of [
+          'services', 'non-stock-services', 'file-path', 'discounts', 'pricing',
+          'user-machine', 'fixed-cost', 'unit-category', 'commissions', 'sales', 'purchase-items/all',
+        ]) {
+          const result = await call(A, 'get', endpoint + '?limit=2&search=no-such-record-123');
+          assert.equal(result.total, 0, endpoint);
+        }
+        console.log('Pagination and filters passed');
         const report =
           'reports/customer-financials?start=' + date + '&end=' + date;
         await call(O, 'get', report, undefined, true);

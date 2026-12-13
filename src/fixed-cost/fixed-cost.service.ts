@@ -2,7 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { CreateFixedCostDto } from './dto/create-fixed-cost.dto';
 import { UpdateFixedCostDto } from './dto/update-fixed-cost.dto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { FixedCost } from 'src/entities/fixed-cost.entity';
 
 @Injectable()
@@ -27,13 +27,16 @@ export class FixedCostService {
     }
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [fixedCosts, total] = await this.fixedCostRepository.findAndCount({
+      where: term ? [{ description: term }, { note: term }] : undefined,
       skip: Number(skip),
       take: Number(take),
       order: {
         expenseDate: 'DESC',
         createdAt: 'DESC',
+        id: 'DESC',
       },
     });
 

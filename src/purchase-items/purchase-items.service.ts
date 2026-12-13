@@ -52,6 +52,7 @@ export class PurchaseItemsService {
       .leftJoinAndSelect('purchaseItem.purchaseItemNotes', 'purchaseItemNotes')
       .leftJoinAndSelect('purchaseItemNotes.user', 'user')
       .orderBy('purchaseItem.createdAt', 'DESC')
+      .addOrderBy('purchaseItem.id', 'DESC')
       .skip(+skip)
       .take(+take);
 
@@ -62,12 +63,8 @@ export class PurchaseItemsService {
       );
     }
 
-    if (startDate && endDate) {
-      queryBuilder.andWhere('purchase.orderDate BETWEEN :startDate AND :endDate', {
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-      });
-    }
+    if (startDate) queryBuilder.andWhere('purchase.orderDate >= :startDate', { startDate: startDate });
+    if (endDate) queryBuilder.andWhere('purchase.orderDate < DATE_ADD(DATE(:endDate), INTERVAL 1 DAY)', { endDate: endDate });
 
     if (item) {
       queryBuilder.andWhere('LOWER(item.name) LIKE LOWER(:item)', {

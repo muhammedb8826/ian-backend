@@ -43,19 +43,23 @@ export class CommissionsService {
     return this.findOne(savedCommission.id);
   }
 
-  async findAll(skip: number, take: number) {
-    const [commissions, total] = await this.commissionRepository.findAndCount({
-      skip: Number(skip),
-      take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      },
-      relations: {
-        salesPartner: true,
-        transactions: true,
-        order: true
-      }
-    });
+  async findAll(skip: number, take: number, search?: string, paymentStatus?: string) {
+    const query = this.commissionRepository.createQueryBuilder('commission')
+      .leftJoinAndSelect('commission.salesPartner', 'partner')
+      .leftJoinAndSelect('commission.transactions', 'transactions')
+      .leftJoinAndSelect('commission.order', 'job')
+      .orderBy('commission.createdAt', 'DESC')
+      .addOrderBy('commission.id', 'DESC')
+      .skip(Number(skip)).take(Number(take));
+    if (search?.trim()) {
+      query.andWhere('(partner.fullName LIKE :term OR partner.phone LIKE :term OR job.series LIKE :term)', {
+        term: '%' + search.trim() + '%',
+      });
+    }
+    if (paymentStatus === 'Paid') query.andWhere('commission.paidAmount > 0 AND commission.paidAmount >= commission.totalAmount');
+    if (paymentStatus === 'Partial') query.andWhere('commission.paidAmount > 0 AND commission.paidAmount < commission.totalAmount');
+    if (paymentStatus === 'Unpaid') query.andWhere('commission.paidAmount <= 0');
+    const [commissions, total] = await query.getManyAndCount();
     
     return {
       commissions,

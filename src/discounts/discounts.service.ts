@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { CreateDiscountDto } from './dto/create-discount.dto';
 import { UpdateDiscountDto } from './dto/update-discount.dto';
 import { Discount } from 'src/entities/discount.entity';
@@ -39,11 +39,16 @@ export class DiscountsService {
     return await this.discountRepository.save(discount);
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [discounts, total] = await this.discountRepository.findAndCount({
+      where: term ? [
+        { items: { name: term } },
+        { description: term },
+      ] : undefined,
       skip: +skip,
       take: +take,
-      order: { createdAt: 'DESC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
       relations: { items: true }
     });
     return { discounts, total };

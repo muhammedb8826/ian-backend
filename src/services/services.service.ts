@@ -32,13 +32,16 @@ export class ServicesService {
     return await this.serviceRepository.save(service);
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [services, total] = await this.serviceRepository.findAndCount({
+      where: term ? [
+        { name: term },
+        { description: term },
+      ] : undefined,
       skip: Number(skip),
       take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
+      order: { createdAt: 'DESC', id: 'DESC' }
     });
     
     return {

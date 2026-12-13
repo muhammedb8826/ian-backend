@@ -14,10 +14,10 @@ export class CommissionsController {
   }
 
   @Get()
-  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10) {
+  findAll(@Query('page') page:number = 1, @Query('limit') limit: number = 10, @Query('search') search?: string, @Query('paymentStatus') paymentStatus?: string) {
     const skip = (page - 1) * limit
     const take = limit
-    return this.commissionsService.findAll(skip, take);
+    return this.commissionsService.findAll(skip, take, search, paymentStatus);
   }
 
 @Get('all')

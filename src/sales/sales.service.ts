@@ -63,6 +63,7 @@ export class SalesService {
       .leftJoinAndSelect('sale.saleItems', 'saleItems')
       .leftJoinAndSelect('sale.operator', 'operator')
       .orderBy('sale.createdAt', 'DESC')
+      .addOrderBy('sale.id', 'DESC')
       .skip(Number(skip))
       .take(Number(take));
 
@@ -70,7 +71,7 @@ export class SalesService {
       const search = `%${filters.search.trim().toLowerCase()}%`;
       queryBuilder.andWhere(
         `(LOWER(sale.series) LIKE :search
-          OR LOWER(COALESCE(sale.reference, '')) LIKE :search
+          OR LOWER(COALESCE(sale.note, '')) LIKE :search
           OR LOWER(COALESCE(sale.status, '')) LIKE :search
           OR LOWER(COALESCE(operator.first_name, '')) LIKE :search
           OR LOWER(COALESCE(operator.last_name, '')) LIKE :search)`,
@@ -78,12 +79,8 @@ export class SalesService {
       );
     }
 
-    if (filters?.startDate && filters?.endDate) {
-      queryBuilder.andWhere('sale.orderDate BETWEEN :startDate AND :endDate', {
-        startDate: new Date(filters.startDate),
-        endDate: new Date(filters.endDate),
-      });
-    }
+    if (filters?.startDate) queryBuilder.andWhere('sale.orderDate >= :startDate', { startDate: filters?.startDate });
+    if (filters?.endDate) queryBuilder.andWhere('sale.orderDate < DATE_ADD(DATE(:endDate), INTERVAL 1 DAY)', { endDate: filters?.endDate });
 
     if (
       filters?.status?.trim() &&

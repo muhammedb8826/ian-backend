@@ -27,13 +27,16 @@ export class NonStockServicesService {
     return this.nonStockServiceRepository.save(nonStockService);
   }
 
-  async findAll(skip: number, take: number) {
+  async findAll(skip: number, take: number, search?: string) {
+    const term = search?.trim() ? ILike('%' + search.trim() + '%') : undefined;
     const [nonStockServices, total] = await this.nonStockServiceRepository.findAndCount({
+      where: term ? [
+        { name: term },
+        { description: term },
+      ] : undefined,
       skip: Number(skip),
       take: Number(take),
-      order: {
-        createdAt: 'DESC'
-      }
+      order: { createdAt: 'DESC', id: 'DESC' }
     });
     return { data: nonStockServices, total };
   }
