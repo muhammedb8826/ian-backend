@@ -235,7 +235,13 @@ async function run() {
       finance.transactions = (await state()).paymentTerm[0].transactions;
       await sign(true);
       await call(D, 'patch', item, design);
-      await call(S, 'patch', item, { ...design, status: 'Approved' });
+      assert.equal((await state()).nextDepartment,'Production');
+      const queue = async () => (await call(O,'get','orders/all')).find(job=>job.id===order.id);
+      const details = () => call(O,'get','order-items/'+order.id);
+      if (creditTerm==='advance_30'){
+        assert.equal(await queue(),undefined);
+        assert.equal((await details()).length,0);
+      }
       const print = (deny = false) =>
         call(O, 'post', item + '/record-print', { mode: 'ALL' }, deny);
       if (creditTerm === 'advance_30') await print(true);
@@ -244,6 +250,8 @@ async function run() {
           machineId: [machineId],
           userId: ids[O],
         });
+      assert.equal((await queue()).orderItems[0].id,order.orderItems[0].id);
+      assert.equal((await details())[0].status,'Edited');
       await print(true);
       const stock = async () =>
         Number((await repo('items').findOneByOrFail({ id: itemId })).quantity);

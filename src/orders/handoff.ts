@@ -57,6 +57,9 @@ export function requireRelease(order:Order,delivery=false){
  if(delivery&&!order.handoff.confirmed)throw new ConflictException('Finance must confirm the balance before delivery');
 }
 
+// Edited is the existing designer transfer status. Approved covers older reviewed lines.
+export const productionStatuses = ['Edited','Approved','Production','Quality Control','Printed'];
+
 /** Who owns the next departmental step (guide flowchart). */
 export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  if(!order.adminApproval)return 'Supervisor';
@@ -69,10 +72,10 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  if(!order.handoff?.confirmed&&complete(items))return 'Finance (Gate 2)';
  const needsDesign=items.some(l=>['Received','Rejected'].includes(l.status));
  if(needsDesign)return 'Design';
- if(items.some(l=>l.status==='Edited'))return 'Supervisor';
+
  const needsPrint=items.some(l=>{
   const ordered=qty(l.quantity);const produced=qty(l.quantityProduced);
-  return produced<ordered-1e-9&&['Approved','Production','Quality Control','Printed'].includes(l.status);
+  return produced<ordered-1e-9&&productionStatuses.includes(l.status);
  });
  if(needsPrint)return 'Production';
  const needsQc=items.some(l=>qty(l.quantityQualityControlled)<Math.min(qty(l.quantity),qty(l.quantityProduced))-1e-9);

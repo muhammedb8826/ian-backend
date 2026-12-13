@@ -1,4 +1,4 @@
-import {Staff,record,allowPerm,requireRelease} from '../orders/handoff';
+import {productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager} from 'typeorm';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -216,7 +216,7 @@ export class OrderItemsService {
       return lines.map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
     }
     const machines=await this.dataSource.query('SELECT machineId FROM user_machine WHERE userId=?',[user.id]);
-    return lines.filter(l=>machines.some(m=>m.machineId===l.item?.machineId)&&['Approved','Production','Quality Control','Printed','Completed'].includes(l.status)).map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
+    return lines.filter(l=>machines.some(m=>m.machineId===l.item?.machineId)&&(productionStatuses.includes(l.status)||l.status==='Completed')).map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
   }
 
   async findAllOrderItems(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item?: string, status?: string) {
@@ -648,7 +648,7 @@ export class OrderItemsService {
     if(['Print','Production'].includes(action)){
       allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
       if(actor.roles==='OPERATOR'&&!(await m.query('SELECT 1 FROM user_machine u JOIN items i ON i.machineId=u.machineId WHERE u.userId=? AND i.id=?',[actor.id,line.itemId])).length)throw new ConflictException('Machine is not assigned to this operator');
-      if(!['Approved','Production','Quality Control','Printed'].includes(line.status))throw new ConflictException('Design must be ready for print');
+      if(!productionStatuses.includes(line.status))throw new ConflictException('Design must be ready for print');
     }else if(action==='Quality control'){
       allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
       if(!['Approved','Production','Quality Control','Printed','Completed'].includes(line.status))throw new ConflictException('Print must be ready for QC');
@@ -674,12 +674,12 @@ export class OrderItemsService {
     return this.dataSource.transaction(async m=>{
       const {order,line,actor}=await this.authorize(m,id,user,dto.status);
       if(dto.orderId&&dto.orderId!==order.id)throw new ConflictException('Order mismatch');
-      // Designer submits Edited; Supervisor must Approve separately (matrix).
+      // Designer transfer releases the line to the assigned operator.
       if(dto.status==='Edited'&&['Received','Rejected'].includes(line.status))line.status='Edited';
       else if(dto.status==='Approved'&&['Edited','Received','Rejected'].includes(line.status))line.status='Approved';
       else if(dto.status==='Rejected'&&!Number(line.quantityProduced))line.status='Rejected';
       else throw new BadRequestException('Use the relevant quantity action');
-      record(order,actor,line.status+' / '+id);
+      record(order,actor,(line.status==='Edited'?'Sent design to production':line.status)+' / '+id);
       await m.save(order);await m.save(line);
       await this.updateOrderStatus(order.id,{manager:m});
       return {id,status:line.status};

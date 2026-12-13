@@ -34,8 +34,8 @@ export class OrdersController {
   }
 
     @Get('all')
-  async findAllOrders() {
-    return this.ordersService.findAllOrders();
+  async findAllOrders(@Req() req) {
+    return this.ordersService.findAllOrders(req.user);
   }
 
   @Get(':id')

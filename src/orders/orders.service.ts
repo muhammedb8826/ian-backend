@@ -1,4 +1,4 @@
-import {allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
+import {productionStatuses,allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
@@ -567,7 +567,19 @@ export class OrdersService {
     };
   }
 
-  async findAllOrders() {
+  async findAllOrders(user: Staff) {
+    if (user.roles === 'OPERATOR') {
+      // Filter by the authenticated operator, including when assignment.user is absent in the UI.
+      return this.orderRepository.createQueryBuilder('job')
+        .innerJoinAndSelect('job.orderItems', 'line')
+        .innerJoin('line.item', 'material')
+        .innerJoin('user_machine', 'assignment', 'assignment.machineId = material.machineId AND assignment.userId = :userId', {userId:user.id})
+        .where('job.adminApproval = true')
+        .andWhere("JSON_UNQUOTE(JSON_EXTRACT(job.handoff, '$.released')) = 'true'")
+        .andWhere('line.status IN (:...statuses)', {statuses:[...productionStatuses,'Completed','Until Delivery','Delivered']})
+        .orderBy('job.createdAt','DESC')
+        .getMany();
+    }
     return this.orderRepository.find({
       relations: [
         'customer', 
