@@ -7,6 +7,9 @@ import { OrderItems } from './order-item.entity';
 
 @Entity('orders')
 export class Order {
+  @Column({type:'json',nullable:true})
+  handoff: import('../orders/handoff').Handoff | null;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

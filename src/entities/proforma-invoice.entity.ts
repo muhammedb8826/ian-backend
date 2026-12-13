@@ -16,6 +16,9 @@ import { CreditTerm } from '../enums/credit-term.enum';
 
 @Entity('proforma_invoices')
 export class ProformaInvoice {
+  @Column({nullable:true})
+  approvedBy:string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

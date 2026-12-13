@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query, UseInterceptors } from '@nestjs/common';
+import { Req, Controller, Get, Post, Body, Patch, Param, Delete, Query, UseInterceptors } from '@nestjs/common';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
@@ -13,9 +13,9 @@ export class OrdersControllerExample {
 
   // Method 1: Manual response formatting with custom messages
   @Post()
-  async create(@Body() createOrderDto: CreateOrderDto): Promise<SuccessResponse<any>> {
+  async create(@Body() createOrderDto: CreateOrderDto,@Req() req): Promise<SuccessResponse<any>> {
     try {
-      const order = await this.ordersService.create(createOrderDto);
+      const order = await this.ordersService.create(createOrderDto,req.user);
       return ResponseBuilder.created(order, 'Order created successfully');
     } catch (error) {
       // Let the global exception filter handle the error formatting
@@ -84,9 +84,9 @@ export class OrdersControllerExample {
   @Patch(':id')
   async update(
     @Param('id') id: string, 
-    @Body() updateOrderDto: UpdateOrderDto
+    @Body() updateOrderDto: UpdateOrderDto,@Req() req
   ): Promise<SuccessResponse<any>> {
-    const updatedOrder = await this.ordersService.update(id, updateOrderDto);
+    const updatedOrder = await this.ordersService.update(id, updateOrderDto,req.user);
     return ResponseBuilder.updated(updatedOrder, `Order ${id} updated successfully`);
   }
 

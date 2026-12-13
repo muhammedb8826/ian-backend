@@ -405,29 +405,8 @@ export class ProformaInvoicesService {
         existing.creditTerm = normalizeCreditTerm(dto.creditTerm);
       }
 
-      // Revising a rejected quote returns it to PendingApproval (or Draft/Sent)
-      if (existing.status === 'Rejected') {
-        const next =
-          dto.status === 'Sent' ||
-          dto.status === 'Draft' ||
-          dto.status === 'PendingApproval'
-            ? dto.status
-            : 'PendingApproval';
-        existing.status = next;
-        existing.pricesLocked = false;
-        existing.pricesLockedAt = null;
-      } else if (dto.status && EDITABLE_STATUSES.has(dto.status)) {
-        // Allow Draft / PendingApproval / Approved ↔ Sent while still editable
-        if (
-          dto.status === 'Draft' ||
-          dto.status === 'PendingApproval' ||
-          dto.status === 'Approved' ||
-          dto.status === 'Sent'
-        ) {
-          existing.status = dto.status;
-        }
-      }
-
+      existing.status=dto.status==='Draft'?'Draft':'PendingApproval';
+      existing.approvedBy=null;
       await queryRunner.manager.save(ProformaInvoice, existing);
 
       if (dto.items) {
@@ -460,7 +439,7 @@ export class ProformaInvoicesService {
   /**
    * Supervisor approval (guide step 3) — required before Accept / Convert.
    */
-  async approve(id: string) {
+  async approve(id: string,actor:string) {
     const existing = await this.findOne(id);
     if (!APPROVABLE_STATUSES.has(existing.status)) {
       throw new BadRequestException(
@@ -470,7 +449,7 @@ export class ProformaInvoicesService {
     if (!existing.items?.length) {
       throw new BadRequestException('Cannot approve a proforma with no items');
     }
-    existing.status = 'Approved';
+    existing.approvedBy=actor;existing.status = 'Approved';
     existing.pricesLocked = false;
     existing.pricesLockedAt = null;
     await this.proformaRepository.save(existing);
@@ -611,7 +590,7 @@ export class ProformaInvoicesService {
     return this.findOne(id);
   }
 
-  async convertToOrder(id: string) {
+  async convertToOrder(id: string,user:import('../orders/handoff').Staff) {
     const proforma = await this.findOne(id);
 
     if (proforma.convertedOrderId) {
@@ -766,12 +745,7 @@ export class ProformaInvoicesService {
       } as any,
     };
 
-    const order = await this.ordersService.create(createOrderDto);
-
-    proforma.status = 'Converted';
-    proforma.convertedOrderId = order.id;
-    proforma.convertedAt = new Date();
-    await this.proformaRepository.save(proforma);
+    const order = await this.ordersService.create(createOrderDto,user,proforma.id);
 
     return {
       proforma: await this.findOne(id),

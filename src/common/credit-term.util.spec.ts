@@ -30,10 +30,11 @@ describe('credit-term.util', () => {
     expect(canStartDesign(50, 100, CreditTerm.ADVANCE_50)).toBe(true);
   });
 
-  it('gates delivery for full payment only', () => {
+  it('requires settlement except for full credit', () => {
     expect(canDeliver(10, CreditTerm.FULL_PAYMENT)).toBe(false);
     expect(canDeliver(0, CreditTerm.FULL_PAYMENT)).toBe(true);
-    expect(canDeliver(40, CreditTerm.ADVANCE_30)).toBe(true);
+    expect(canDeliver(40, CreditTerm.ADVANCE_30)).toBe(false);
+    expect(canDeliver(1, CreditTerm.ADVANCE_50)).toBe(false);
     expect(canDeliver(100, CreditTerm.FULL_CREDIT)).toBe(true);
   });
 });

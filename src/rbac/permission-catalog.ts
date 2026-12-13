@@ -70,6 +70,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   ADMIN: PERMISSION_CATALOG.map((p) => p.code),
   USER: ['account.manage', 'dashboard.view'],
+  SUPERVISOR: ['dashboard.view','account.manage','orders.read','orders.update','proformas.read','proformas.update','proformas.workflow','customers.read','items.read','catalog.read','services.read','machines.read','files.read','stock.read','store_requests.read'],
   RECEPTION: [
     'dashboard.view',
     'account.manage',
@@ -167,6 +168,7 @@ export const SYSTEM_ROLES: Array<{
   name: string;
   description: string;
 }> = [
+  { code: 'SUPERVISOR', name:'Supervisor',description:'Order approvals and handover' },
   { code: 'ADMIN', name: 'Administrator', description: 'Full system access' },
   { code: 'USER', name: 'User', description: 'Minimal access' },
   { code: 'RECEPTION', name: 'Reception', description: 'Sales desk' },

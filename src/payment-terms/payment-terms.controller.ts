@@ -18,17 +18,13 @@ import { RequirePermissions } from '../decorators';
   'expenses.read',
   'expenses.manage',
   'commissions.read',
-  'orders.read',
+  'payments.manage',
   'orders.create',
   'orders.update',
 )
 export class PaymentTermsController {
   constructor(private readonly paymentTermsService: PaymentTermsService) {}
 
-  @Post()
-  create(@Body() createPaymentTermDto: CreatePaymentTermDto) {
-    return this.paymentTermsService.create(createPaymentTermDto);
-  }
 
   @Get()
   findAll() {
@@ -63,16 +59,5 @@ export class PaymentTermsController {
     return this.paymentTermsService.findOne(id);
   }
 
-  @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() updatePaymentTermDto: UpdatePaymentTermDto,
-  ) {
-    return this.paymentTermsService.update(id, updatePaymentTermDto);
-  }
 
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.paymentTermsService.remove(id);
-  }
 }

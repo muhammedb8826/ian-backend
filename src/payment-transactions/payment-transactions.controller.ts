@@ -8,10 +8,6 @@ import { RequirePermissions } from '../decorators';
 export class PaymentTransactionsController {
   constructor(private readonly paymentTransactionsService: PaymentTransactionsService) {}
 
-  @Post()
-  create(@Body() createPaymentTransactionDto: CreatePaymentTransactionDto) {
-    return this.paymentTransactionsService.create(createPaymentTransactionDto);
-  }
 
   @Get()
   findAll() {
@@ -23,13 +19,5 @@ export class PaymentTransactionsController {
     return this.paymentTransactionsService.findOne(id);
   }
 
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updatePaymentTransactionDto: UpdatePaymentTransactionDto) {
-    return this.paymentTransactionsService.update(id, updatePaymentTransactionDto);
-  }
 
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.paymentTransactionsService.remove(id);
-  }
 }

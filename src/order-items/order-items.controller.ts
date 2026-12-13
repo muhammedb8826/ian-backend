@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
+import { Req, Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
 import { OrderItemsService } from './order-items.service';
 import { CreateOrderItemDto } from './dto/create-order-item.dto';
 import { UpdateOrderItemDto } from './dto/update-order-item.dto';
@@ -11,31 +11,27 @@ import { RequirePermissions } from '../decorators';
 export class OrderItemsController {
   constructor(private readonly orderItemsService: OrderItemsService) {}
 
-  @Post()
-  async create(@Body() createOrderItemDto: CreateOrderItemDto) {
-    return this.orderItemsService.create(createOrderItemDto);
-  }
-
   @Post(':id/record-production')
-  async recordProduction(@Param('id') id: string, @Body() dto: RecordProductionDto) {
-    return this.orderItemsService.recordProduction(id, dto);
+  async recordProduction(@Param('id') id: string, @Body() dto: RecordProductionDto,@Req() req) {
+    return this.orderItemsService.recordProduction(id, dto,req.user);
   }
 
   @Post(':id/record-print')
-  async recordPrint(@Param('id') id: string, @Body() dto: RecordPrintDto) {
-    return this.orderItemsService.recordPrint(id, dto);
+  async recordPrint(@Param('id') id: string, @Body() dto: RecordPrintDto,@Req() req) {
+    return this.orderItemsService.recordPrint(id, dto,req.user);
   }
 
   @Post(':id/record-quality-control')
-  async recordQualityControl(@Param('id') id: string, @Body() dto: RecordStepQuantityDto) {
-    return this.orderItemsService.recordQualityControl(id, dto);
+  async recordQualityControl(@Param('id') id: string, @Body() dto: RecordStepQuantityDto,@Req() req) {
+    return this.orderItemsService.recordQualityControl(id, dto,req.user);
   }
 
   @Post(':id/record-delivery')
-  async recordDelivery(@Param('id') id: string, @Body() dto: RecordStepQuantityDto) {
-    return this.orderItemsService.recordDelivery(id, dto);
+  async recordDelivery(@Param('id') id: string, @Body() dto: RecordStepQuantityDto,@Req() req) {
+    return this.orderItemsService.recordDelivery(id, dto,req.user);
   }
 
+  @RequirePermissions('reports.read','orders.create','orders.update')
   @Get('all')
   async findAllOrderItems(
     @Query('page') page: number = 1,
@@ -52,17 +48,13 @@ export class OrderItemsController {
   }
 
   @Get(':orderId')
-  async findAll(@Param('orderId') orderId: string) {
-    return this.orderItemsService.findAll(orderId);
+  async findAll(@Param('orderId') orderId: string,@Req() req) {
+    return this.orderItemsService.findAll(orderId,req.user);
   }
 
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() updateOrderItemDto: UpdateOrderItemDto) {
-    return this.orderItemsService.update(id, updateOrderItemDto);
+  async update(@Param('id') id: string, @Body() updateOrderItemDto: UpdateOrderItemDto,@Req() req) {
+    return this.orderItemsService.update(id, updateOrderItemDto,req.user);
   }
 
-  @Delete(':id')
-  async remove(@Param('id') id: string) {
-    return this.orderItemsService.remove(id);
-  }
 }

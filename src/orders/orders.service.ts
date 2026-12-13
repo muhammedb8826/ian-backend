@@ -1,3 +1,4 @@
+import {allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
@@ -137,7 +138,14 @@ export class OrdersService {
     );
   }
 
-  async create(createOrderDto: CreateOrderDto) {
+  async finance(id:string,body:any,user:Staff){return this.dataSource.transaction(m=>saveFinance(m,id,body,user))}
+ async create(createOrderDto: CreateOrderDto,user:Staff,proformaId?:string) {
+ allow(user,'RECEPTION');
+ const request=createOrderDto.internalNote?.trim();
+ if(!proformaId&&!request)throw new BadRequestException('Record the customer request or convert an accepted proforma');
+ const terms=Array.isArray(createOrderDto.paymentTerm)?createOrderDto.paymentTerm[0]:createOrderDto.paymentTerm;
+ if(terms?.transactions?.some(t=>Number(t.amount)>0))throw new BadRequestException('Finance records payment after approval');
+ if(!(Number(createOrderDto.grandTotal)>0))throw new BadRequestException('Order total must be positive');
     // Validate required fields
     if (!createOrderDto.customerId) {
       throw new BadRequestException('Customer ID is required');
@@ -227,11 +235,16 @@ export class OrdersService {
         }
       }
 
-      // Create the main order
+      // Only the existing conversion path can carry approval into a new order.
+ const [quote]=proformaId?await queryRunner.query("SELECT series,customerId,status,pricesLocked,approvedBy,convertedOrderId,grandTotal FROM proforma_invoices WHERE id=? FOR UPDATE",[proformaId]):[];
+ if(proformaId&&(!quote||quote.status!=='Accepted'||!quote.pricesLocked||quote.convertedOrderId||quote.customerId!==customer.id||quote.series!==createOrderDto.series||Math.abs(quote.grandTotal-createOrderDto.grandTotal)>.01))throw new ConflictException('Proforma changed or already converted. Refresh the order.');
+ if(!customer.phone?.trim())throw new BadRequestException('Representative contact required');
+ const handoff:import('./handoff').Handoff={customerId:customer.id,request:quote?undefined:request,proforma:proformaId,history:[]};
+ 
       const order = this.orderRepository.create({
-        series: createOrderDto.series,
+        series:createOrderDto.series,handoff,
         customerId: createOrderDto.customerId,
-        status: createOrderDto.status,
+        status:'Pending',
         orderDate: createOrderDto.orderDate ? new Date(createOrderDto.orderDate) : new Date(),
         deliveryDate: createOrderDto.deliveryDate ? new Date(createOrderDto.deliveryDate) : new Date(),
         orderSource: createOrderDto.orderSource,
@@ -241,11 +254,14 @@ export class OrdersService {
         totalQuantity: parseFloat((createOrderDto.totalQuantity || 0).toString()),
         internalNote: createOrderDto.internalNote,
         fileNames: createOrderDto.fileNames || [],
-        adminApproval: createOrderDto.adminApproval || false,
+        adminApproval:!!quote,
         salesPartnersId: createOrderDto.salesPartner?.id,
       });
 
-      const savedOrder = await queryRunner.manager.save(Order, order);
+      record(order,user,quote?'Converted accepted proforma '+quote.series:'Registered customer request');
+ if(quote?.approvedBy)record(order,{id:quote.approvedBy,roles:'SUPERVISOR'},'Approval carried from proforma');
+ const savedOrder = await queryRunner.manager.save(Order, order);
+ if(quote)await queryRunner.query("UPDATE proforma_invoices SET convertedOrderId=?,convertedAt=NOW(),status='Converted' WHERE id=?",[savedOrder.id,proformaId]);
 
       // Create order items with calculated totalCost and sales
       const orderItems = await Promise.all(orderItemsWithResolvedComponents.map(async ({ item, resolvedComponents }) => {
@@ -301,13 +317,13 @@ export class OrdersService {
           discount: parseFloat((item.discount || 0).toString()),
           level: parseFloat((item.level || 0).toString()),
           totalAmount: parseFloat((item.totalAmount || 0).toString()),
-          adminApproval: item.adminApproval || false,
+          adminApproval:!!quote,
           uomId: item.uomId,
           quantity: quantity,
           unitPrice: parseFloat((item.unitPrice || 0).toString()),
           description: item.description || '',
           isDiscounted: item.isDiscounted || false,
-          status: item.status,
+          status:'Received',
           pricingId: item.pricingId,
           unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
           baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
@@ -342,94 +358,8 @@ export class OrdersService {
       // Stock reduction is now handled when status changes to "Printed" in the order items service
       // Removed stock reduction from order creation
 
-      // Payment term is REQUIRED — never create an order without credit/payment terms
-      // (missing row previously skipped all design/delivery gates silently).
-      let paymentTermData = createOrderDto.paymentTerm as any;
-      if (Array.isArray(paymentTermData)) {
-        paymentTermData = paymentTermData[0];
-      }
-      if (!paymentTermData) {
-        paymentTermData = {
-          totalAmount: 0,
-          remainingAmount: createOrderDto.grandTotal,
-          transactions: [],
-        };
-      }
-
-      {
-        const hasTransactions =
-          paymentTermData.transactions && paymentTermData.transactions.length > 0;
-        const remainingAmount =
-          paymentTermData.remainingAmount != null
-            ? parseFloat(paymentTermData.remainingAmount.toString())
-            : parseFloat((createOrderDto.grandTotal || 0).toString());
-
-        let paymentStatus = 'Not Paid';
-        if (hasTransactions) {
-          if (remainingAmount === 0) {
-            paymentStatus = 'Fully Paid';
-          } else if (
-            remainingAmount > 0 &&
-            remainingAmount < createOrderDto.grandTotal
-          ) {
-            paymentStatus = 'Partially Paid';
-          }
-        }
-
-        const creditTerm = this.resolveCreditTerm(
-          paymentTermData,
-          customer.customerType,
-        );
-
-        const paymentTerm = this.paymentTermRepository.create({
-          orderId: savedOrder.id,
-          totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
-          remainingAmount: remainingAmount,
-          status: paymentStatus,
-          creditTerm,
-          forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
-        });
-
-        const savedPaymentTerm = await queryRunner.manager.save(
-          PaymentTerm,
-          paymentTerm,
-        );
-
-        if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions
-            .filter(
-              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
-            )
-            .map((transaction) => {
-              const statusStr =
-                typeof transaction.status === 'string'
-                  ? transaction.status.toLowerCase()
-                  : '';
-              const normalizedStatus =
-                statusStr === 'paid'
-                  ? 'Paid'
-                  : statusStr === 'pending'
-                    ? 'Pending'
-                    : transaction.status || 'Pending';
-              return this.paymentTransactionRepository.create({
-                paymentTermId: savedPaymentTerm.id,
-                date: transaction.date ? new Date(transaction.date) : new Date(),
-                paymentMethod: transaction.paymentMethod,
-                reference: transaction.reference || '',
-                amount: parseFloat((transaction.amount || 0).toString()),
-                status: normalizedStatus,
-                description: transaction.description || '',
-              });
-            });
-
-          if (paymentTransactions.length > 0) {
-            await queryRunner.manager.save(
-              PaymentTransaction,
-              paymentTransactions,
-            );
-          }
-        }
-      }
+      const creditTerm=this.resolveCreditTerm(terms,customer.customerType);
+ await queryRunner.manager.save(PaymentTerm,{orderId:savedOrder.id,totalAmount:0,remainingAmount:order.grandTotal,status:'Not Paid',creditTerm,forcePayment:creditTerm===CreditTerm.FULL_PAYMENT});
 
       // Create commission if provided
       if (createOrderDto.commission) {
@@ -481,7 +411,8 @@ export class OrdersService {
       });
 
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
+ if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
       console.error('Error creating order:', error);
 
       if (error.code === 'ER_DUP_ENTRY') {
@@ -638,28 +569,35 @@ export class OrdersService {
   }
 
   async findOne(id: string) {
-    return this.orderRepository.findOne({
+    const order = await this.orderRepository.findOne({
       where: { id },
       relations: [
-        'customer', 
-        'orderItems', 
+        'customer',
+        'orderItems',
         'orderItems.components',
         'orderItems.components.item',
         'orderItems.components.uom',
         'orderItems.pricing',
         'orderItems.service',
         'orderItems.nonStockService',
-        'paymentTerm', 
+        'paymentTerm',
         'paymentTerm.transactions',
-        'commission', 
+        'commission',
         'commission.transactions',
         'commission.salesPartner',
-        'salesPartner'
+        'salesPartner',
       ],
     });
+    if (!order) return order;
+    return {
+      ...order,
+      nextDepartment: nextDepartment(order, order.orderItems || []),
+    };
   }
 
-  async update(id: string, updateOrderDto: UpdateOrderDto) {
+  async update(id: string, updateOrderDto: UpdateOrderDto,user:Staff) {
+ allow(user,'RECEPTION','SUPERVISOR');
+ const approve=user.roles!=='RECEPTION';
     const { orderItems, paymentTerm, commission, salesPartner, ...orderData } = updateOrderDto;
 
     // Fetch the existing order and related data
@@ -711,21 +649,8 @@ export class OrdersService {
       });
     }
 
-    // Payment transactions are optional on update (same as create).
-    // Pay-later / forcePayment=false orders often have none until delivery.
-    if (paymentTerm) {
-      const paymentTermData = Array.isArray(paymentTerm) ? paymentTerm[0] : paymentTerm;
-      const transactions = paymentTermData.transactions || [];
-      transactions.forEach((transaction, index) => {
-        const amount = parseFloat((transaction.amount || 0).toString());
-        if (amount > 0 && !transaction.paymentMethod) {
-          throw new BadRequestException(
-            `Payment method for payment term transaction #${index + 1} is missing.`,
-          );
-        }
-      });
-    }
-
+    if(!orderItems?.length||!(Number(orderData.grandTotal)>0))throw new BadRequestException('Order lines and positive total required');
+ if(orderItems.some(i=>i.id&&!existingOrder.orderItems.some(old=>old.id===i.id)))throw new ConflictException('Order line mismatch');
     // Extract existing IDs for comparison
     const existingOrderItemIds = existingOrder.orderItems.map(item => item.id);
     const newOrderItemIds = orderItems.map(item => item.id);
@@ -736,11 +661,23 @@ export class OrdersService {
     await queryRunner.startTransaction();
 
     try {
-      // Update the main order
+      const current=await queryRunner.manager.findOneOrFail(Order,{where:{id},lock:{mode:'pessimistic_write'}});
+ checkCustomer(current,orderData.customerId);
+ if(current.adminApproval&&!approve)throw new ConflictException('Only the supervisor may revise an approved order');
+ const [quote]=await queryRunner.query('SELECT id,customerId FROM proforma_invoices WHERE convertedOrderId=?',[id]);
+ if(quote)checkCustomer(current,quote.customerId);
+ const request=orderData.internalNote?.trim();
+ if(!request&&!quote)throw new ConflictException('Customer request required');
+ if(current.handoff?.released||existingOrder.orderItems.some(l=>l.quantityProduced>0||l.quantityDelivered>0))throw new ConflictException('Production specifications are locked after Finance release');
+ const term=await queryRunner.manager.findOneOrFail(PaymentTerm,{where:{orderId:id}});
+ if(Number(term.totalAmount)>Number(orderData.grandTotal))throw new ConflictException('Review existing payments before reducing price');
+ record(current,user,(approve?'Approved':'Revised')+' order / ETB '+current.grandTotal+' to '+orderData.grandTotal);
+ current.handoff.request=quote?undefined:request;current.handoff.proforma=quote?.id;
+ 
       await queryRunner.manager.update(Order, id, {
-        series: orderData.series,
+        handoff:current.handoff,series:current.series,
         customerId: orderData.customerId,
-        status: orderData.status,
+        status:current.status,
         orderDate: orderData.orderDate ? new Date(orderData.orderDate) : new Date(),
         deliveryDate: orderData.deliveryDate ? new Date(orderData.deliveryDate) : new Date(),
         orderSource: orderData.orderSource,
@@ -750,7 +687,7 @@ export class OrdersService {
         totalQuantity: parseFloat((orderData.totalQuantity || 0).toString()),
         internalNote: orderData.internalNote,
         fileNames: orderData.fileNames || [],
-        adminApproval: orderData.adminApproval || false,
+        adminApproval:approve,
         salesPartnersId: salesPartner?.id,
       });
 
@@ -846,13 +783,13 @@ export class OrdersService {
             discount: parseFloat((item.discount || 0).toString()),
             level: parseFloat((item.level || 0).toString()),
             totalAmount: parseFloat((item.totalAmount || 0).toString()),
-            adminApproval: item.adminApproval || false,
+            adminApproval:approve,
             uomId: item.uomId,
             quantity: quantity,
             unitPrice: parseFloat((item.unitPrice || 0).toString()),
             description: item.description,
             isDiscounted: item.isDiscounted || false,
-            status: item.status,
+            status:'Received',
             pricingId: item.pricingId,
             unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
             baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
@@ -881,13 +818,13 @@ export class OrdersService {
             discount: parseFloat((item.discount || 0).toString()),
             level: parseFloat((item.level || 0).toString()),
             totalAmount: parseFloat((item.totalAmount || 0).toString()),
-            adminApproval: item.adminApproval || false,
+            adminApproval:approve,
             uomId: item.uomId,
             quantity: quantity,
             unitPrice: parseFloat((item.unitPrice || 0).toString()),
             description: item.description,
             isDiscounted: item.isDiscounted || false,
-            status: item.status,
+            status:'Received',
             pricingId: item.pricingId,
             unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
             baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
@@ -903,110 +840,8 @@ export class OrdersService {
         }
       }
 
-      // Handle payment term — always ensure a row exists (gates require it)
-      {
-        const paymentTermData = paymentTerm
-          ? Array.isArray(paymentTerm)
-            ? paymentTerm[0]
-            : paymentTerm
-          : {
-              totalAmount: 0,
-              remainingAmount: orderData.grandTotal ?? existingOrder.grandTotal,
-              transactions: [],
-            };
-        const existingPaymentTerm = Array.isArray(existingOrder.paymentTerm)
-          ? existingOrder.paymentTerm[0]
-          : existingOrder.paymentTerm;
-
-        const hasTransactions =
-          paymentTermData.transactions && paymentTermData.transactions.length > 0;
-        const remainingAmount = parseFloat(
-          (paymentTermData.remainingAmount ?? orderData.grandTotal ?? 0).toString(),
-        );
-
-        let paymentStatus = 'Not Paid';
-        if (hasTransactions) {
-          if (remainingAmount === 0) {
-            paymentStatus = 'Fully Paid';
-          } else if (
-            remainingAmount > 0 &&
-            remainingAmount < (orderData.grandTotal ?? existingOrder.grandTotal)
-          ) {
-            paymentStatus = 'Partially Paid';
-          }
-        }
-
-        let paymentTermIdToUse: string;
-
-        const customerForCredit = await this.customerRepository.findOne({
-          where: { id: orderData.customerId || existingOrder.customerId },
-        });
-        const creditTerm = this.resolveCreditTerm(
-          paymentTermData,
-          customerForCredit?.customerType,
-        );
-
-        if (existingPaymentTerm?.id) {
-          await queryRunner.manager.update(PaymentTerm, existingPaymentTerm.id, {
-            orderId: id,
-            totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
-            remainingAmount: remainingAmount,
-            status: paymentStatus,
-            creditTerm,
-            forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
-          });
-          paymentTermIdToUse = existingPaymentTerm.id;
-
-          await queryRunner.manager.delete(PaymentTransaction, {
-            paymentTermId: paymentTermIdToUse,
-          });
-        } else {
-          const created = await queryRunner.manager.save(PaymentTerm, {
-            orderId: id,
-            totalAmount: parseFloat((paymentTermData.totalAmount || 0).toString()),
-            remainingAmount: remainingAmount,
-            status: paymentStatus,
-            creditTerm,
-            forcePayment: creditTerm === CreditTerm.FULL_PAYMENT,
-          });
-          paymentTermIdToUse = created.id;
-        }
-
-        if (hasTransactions) {
-          const paymentTransactions = paymentTermData.transactions
-            .filter(
-              (transaction) => parseFloat((transaction.amount || 0).toString()) > 0,
-            )
-            .map((transaction) => {
-              const statusStr =
-                typeof transaction.status === 'string'
-                  ? transaction.status.toLowerCase()
-                  : '';
-              const normalizedStatus =
-                statusStr === 'paid'
-                  ? 'Paid'
-                  : statusStr === 'pending'
-                    ? 'Pending'
-                    : transaction.status || 'Pending';
-              return this.paymentTransactionRepository.create({
-                paymentTermId: paymentTermIdToUse,
-                date: transaction.date ? new Date(transaction.date) : new Date(),
-                paymentMethod: transaction.paymentMethod,
-                reference: transaction.reference || '',
-                amount: parseFloat((transaction.amount || 0).toString()),
-                status: normalizedStatus,
-                description: transaction.description || '',
-              });
-            });
-          if (paymentTransactions.length > 0) {
-            await queryRunner.manager.save(
-              PaymentTransaction,
-              paymentTransactions,
-            );
-          }
-        }
-      }
-
+      // Commercial edits never replace payment history.
+ await queryRunner.manager.update(PaymentTerm,term.id,{remainingAmount:Number(orderData.grandTotal)-Number(term.totalAmount)});
       // Handle commission
       if (commission) {
         // Delete existing commission and transactions if they exist
@@ -1064,7 +899,8 @@ export class OrdersService {
       });
 
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
+ if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
       
       if (error.code === 'ER_DUP_ENTRY') {
         throw new ConflictException('Database constraint violation occurred. Please check your data.');
@@ -1092,6 +928,7 @@ export class OrdersService {
         throw new NotFoundException(`Order with ID ${id} not found`);
       }
 
+      if(order.adminApproval||order.paymentTerm?.some(t=>t.transactions?.length))throw new ConflictException('Approved or paid orders cannot be deleted');
       // Check if all order items have "received" status
       if (order.orderItems && order.orderItems.length > 0) {
         const nonReceivedItems = order.orderItems.filter(item => item.status !== 'Received');
@@ -1145,7 +982,8 @@ export class OrdersService {
       return { message: `Order with ID ${id} has been successfully deleted` };
 
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
+ if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
       console.error('Error deleting order:', error);
       
       if (error instanceof NotFoundException) {

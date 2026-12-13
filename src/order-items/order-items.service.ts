@@ -1,3 +1,5 @@
+import {Staff,record,allow,requireRelease} from '../orders/handoff';
+import {EntityManager} from 'typeorm';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -14,11 +16,7 @@ import { RecordPrintDto } from './dto/record-print.dto';
 import { RecordStepQuantityDto } from './dto/record-step-quantity.dto';
 import { BomService } from 'src/bom/bom.service';
 import { OrderItemEvent, OrderItemEventType } from 'src/entities/order-item-event.entity';
-import {
-  canDeliver,
-  canStartDesign,
-  requiredPercentForCreditTerm,
-} from 'src/common/credit-term.util';
+import { canDeliver } from 'src/common/credit-term.util';
 
 @Injectable()
 export class OrderItemsService {
@@ -183,8 +181,8 @@ export class OrderItemsService {
     }
   }
 
-  async findAll(orderId: string) {
-    return await this.orderItemsRepository.find({
+  async findAll(orderId: string,user:Staff) {
+    const lines=await this.orderItemsRepository.find({
       where: { orderId },
       relations: [
         'order',
@@ -200,6 +198,9 @@ export class OrderItemsService {
         'events'
       ]
     });
+    if(!['OPERATOR','GRAPHIC_DESIGNER'].includes(user.roles))return lines;
+    const machines=await this.dataSource.query('SELECT machineId FROM user_machine WHERE userId=?',[user.id]);
+    return lines.filter(l=>l.order.handoff?.released&&(user.roles==='OPERATOR'?machines.some(m=>m.machineId===l.item?.machineId)&&['Approved','Production','Quality Control'].includes(l.status):['Received','Rejected'].includes(l.status))).map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
   }
 
   async findAllOrderItems(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item?: string, status?: string) {
@@ -299,7 +300,7 @@ export class OrderItemsService {
    * Stock is reduced by (additionalQuantity / quantity) * unit for stock services.
    * When cumulative production reaches ordered quantity, status becomes Printed.
    */
-  async recordProduction(orderItemId: string, dto: RecordProductionDto) {
+  async recordProduction(orderItemId: string, dto: RecordProductionDto,user:Staff) {
     const additional = parseFloat(Number(dto.additionalQuantity).toString());
     if (!(additional > 0) || Number.isNaN(additional)) {
       throw new BadRequestException('additionalQuantity must be a positive number');
@@ -310,6 +311,8 @@ export class OrderItemsService {
     await queryRunner.startTransaction();
 
     try {
+      const action='Production';
+      const {order}=await this.authorize(queryRunner.manager,orderItemId,user,action);
       const orderItem = await queryRunner.manager.findOne(OrderItems, {
         where: { id: orderItemId },
         relations: ['item'],
@@ -336,7 +339,7 @@ export class OrderItemsService {
       const unitPortion = (orderItem.unit / orderedQty) * additional;
 
       if (!orderItem.isNonStockService && unitPortion > 0) {
-        const operatorStock = await queryRunner.manager.findOne(OperatorStock, {
+        const operatorStock = await queryRunner.manager.findOne(OperatorStock, {lock:{mode:'pessimistic_write'},
           where: { itemId: orderItem.itemId },
         });
 
@@ -371,9 +374,8 @@ export class OrderItemsService {
         status: nextStatus,
       });
 
-      await queryRunner.commitTransaction();
-
-      await this.updateOrderStatus(orderItem.orderId);
+      record(order,user,action+' / '+orderItemId);await queryRunner.manager.save(order);
+      await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
       return this.orderItemsRepository.findOne({
         where: { id: orderItemId },
@@ -395,12 +397,14 @@ export class OrderItemsService {
    * - COMPLETED: no-op (already completed == produced)
    * - CUSTOM: advance by an explicit quantity (bounded by remaining)
    */
-  async recordPrint(orderItemId: string, dto: RecordPrintDto) {
+  async recordPrint(orderItemId: string, dto: RecordPrintDto,user:Staff) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      const action='Print';
+      const {order}=await this.authorize(queryRunner.manager,orderItemId,user,action);
       const orderItem = await queryRunner.manager.findOne(OrderItems, {
         where: { id: orderItemId },
         relations: ['item'],
@@ -442,7 +446,7 @@ export class OrderItemsService {
       if (additionalToProduce > 0 && !orderItem.isNonStockService) {
         const unitPortion = (orderItem.unit / orderedQty) * additionalToProduce;
         if (unitPortion > 0) {
-          const operatorStock = await queryRunner.manager.findOne(OperatorStock, {
+          const operatorStock = await queryRunner.manager.findOne(OperatorStock, {lock:{mode:'pessimistic_write'},
             where: { itemId: orderItem.itemId },
           });
 
@@ -478,8 +482,8 @@ export class OrderItemsService {
         status: nextStatus,
       });
 
-      await queryRunner.commitTransaction();
-      await this.updateOrderStatus(orderItem.orderId);
+      record(order,user,action+' / '+orderItemId);await queryRunner.manager.save(order);
+      await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
       return this.orderItemsRepository.findOne({
         where: { id: orderItemId },
@@ -493,7 +497,7 @@ export class OrderItemsService {
     }
   }
 
-  async recordQualityControl(orderItemId: string, dto: RecordStepQuantityDto) {
+  async recordQualityControl(orderItemId: string, dto: RecordStepQuantityDto,user:Staff) {
     const additional = this.clampNonNegativeFloat(dto.additionalQuantity);
     if (!(additional > 0)) {
       throw new BadRequestException('additionalQuantity must be a positive number');
@@ -504,6 +508,8 @@ export class OrderItemsService {
     await queryRunner.startTransaction();
 
     try {
+      const action='Quality control';
+      const {order}=await this.authorize(queryRunner.manager,orderItemId,user,action);
       const orderItem = await queryRunner.manager.findOne(OrderItems, { where: { id: orderItemId } });
       if (!orderItem) {
         throw new NotFoundException('Order item not found');
@@ -532,8 +538,8 @@ export class OrderItemsService {
         status: nextStatus,
       });
 
-      await queryRunner.commitTransaction();
-      await this.updateOrderStatus(orderItem.orderId);
+      record(order,user,action+' / '+orderItemId);await queryRunner.manager.save(order);
+      await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
       return this.orderItemsRepository.findOne({
         where: { id: orderItemId },
@@ -547,7 +553,7 @@ export class OrderItemsService {
     }
   }
 
-  async recordDelivery(orderItemId: string, dto: RecordStepQuantityDto) {
+  async recordDelivery(orderItemId: string, dto: RecordStepQuantityDto,user:Staff) {
     const additional = this.clampNonNegativeFloat(dto.additionalQuantity);
     if (!(additional > 0)) {
       throw new BadRequestException('additionalQuantity must be a positive number');
@@ -558,6 +564,8 @@ export class OrderItemsService {
     await queryRunner.startTransaction();
 
     try {
+      const action='Delivery';
+      const {order}=await this.authorize(queryRunner.manager,orderItemId,user,action);
       const orderItem = await queryRunner.manager.findOne(OrderItems, { where: { id: orderItemId } });
       if (!orderItem) {
         throw new NotFoundException('Order item not found');
@@ -600,8 +608,8 @@ export class OrderItemsService {
         status: nextStatus,
       });
 
-      await queryRunner.commitTransaction();
-      await this.updateOrderStatus(orderItem.orderId);
+      record(order,user,action+' / '+orderItemId);await queryRunner.manager.save(order);
+      await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
       return this.orderItemsRepository.findOne({
         where: { id: orderItemId },
@@ -615,209 +623,41 @@ export class OrderItemsService {
     }
   }
 
-  async update(id: string, updateOrderItemDto: UpdateOrderItemDto) {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
 
-    try {
-      // Get the current order item to check status changes
-      const currentOrderItem = await this.orderItemsRepository.findOne({
-        where: { id },
-        relations: ['item', 'components'],
-      });
-
-      if (!currentOrderItem) {
-        throw new NotFoundException('Order item not found');
-      }
-
-      let quantityProducedToSet: number | undefined;
-
-      // Handle stock reduction for Printed or Void status (only when status changes to these states)
-      // Only reduce stock for stock services (not non-stock services like PRINT-ONLY, CUT-ONLY)
-      if ((updateOrderItemDto.status === 'Printed' || updateOrderItemDto.status === 'Void') && 
-          currentOrderItem.status !== 'Printed' && currentOrderItem.status !== 'Void' &&
-          !currentOrderItem.isNonStockService) {
-        
-        const operatorStock = await this.operatorStockRepository.findOne({
-          where: { itemId: currentOrderItem.itemId },
-        });
-
-        if (!operatorStock) {
-          throw new ConflictException(`Please make a request for item ${currentOrderItem.item.name} before trying to print`);
-        }
-
-        const orderedQty = parseFloat((currentOrderItem.quantity || 0).toString());
-        if (orderedQty <= 0) {
-          throw new ConflictException('Invalid order item quantity for stock deduction');
-        }
-
-        const produced = parseFloat((currentOrderItem.quantityProduced ?? 0).toString());
-        let quantityToReduce = 0;
-        if (produced === 0) {
-          quantityToReduce = currentOrderItem.unit;
-          quantityProducedToSet = orderedQty;
-        } else if (produced < orderedQty) {
-          quantityToReduce = currentOrderItem.unit * (orderedQty - produced) / orderedQty;
-          quantityProducedToSet = orderedQty;
-        }
-
-        if (quantityToReduce > 0) {
-          if (operatorStock.quantity < quantityToReduce) {
-            throw new ConflictException(`Insufficient stock for item: ${currentOrderItem.item.name}. Available: ${operatorStock.quantity}, Required: ${quantityToReduce}`);
-          }
-
-          await queryRunner.manager.update(OperatorStock, operatorStock.id, {
-            quantity: operatorStock.quantity - quantityToReduce,
-          });
-        }
-      }
-
-      // Handle stock restoration when status changes from Printed/Void to other states
-      // Only restore stock for stock services (not non-stock services like PRINT-ONLY, CUT-ONLY)
-      if ((currentOrderItem.status === 'Printed' || currentOrderItem.status === 'Void') && 
-          updateOrderItemDto.status !== 'Printed' && updateOrderItemDto.status !== 'Void' &&
-          !currentOrderItem.isNonStockService) {
-        
-        const operatorStock = await this.operatorStockRepository.findOne({
-          where: { itemId: currentOrderItem.itemId },
-        });
-
-        if (operatorStock) {
-          const orderedQty = parseFloat((currentOrderItem.quantity || 0).toString()) || 1;
-          const produced = parseFloat((currentOrderItem.quantityProduced ?? 0).toString());
-          const quantityToRestore =
-            produced === 0 ? currentOrderItem.unit : currentOrderItem.unit * (produced / orderedQty);
-
-          await queryRunner.manager.update(OperatorStock, operatorStock.id, {
-            quantity: operatorStock.quantity + quantityToRestore,
-          });
-        }
-      }
-
-      // Credit-term gates: design starts only after required advance is paid;
-      // delivery requires full payment only for full_payment terms.
-      const orderIdForPayment =
-        updateOrderItemDto.orderId || currentOrderItem.orderId;
-      const nextStatus = updateOrderItemDto.status;
-      const statusChanging =
-        nextStatus != null && nextStatus !== currentOrderItem.status;
-
-      if (statusChanging && orderIdForPayment) {
-        const orderPayment = await this.paymentTermRepository.findOne({
-          where: { orderId: orderIdForPayment },
-          relations: ['order'],
-        });
-
-        if (!orderPayment) {
-          throw new ConflictException(
-            'Order has no payment/credit terms. Assign a credit term before changing status.',
-          );
-        }
-
-        const paidAmount = Number(orderPayment.totalAmount) || 0;
-        const remainingAmount = Number(orderPayment.remainingAmount) || 0;
-        const grandTotal =
-          Number(orderPayment.order?.grandTotal) ||
-          paidAmount + remainingAmount;
-        const creditTerm = orderPayment.creditTerm;
-        const required = requiredPercentForCreditTerm(creditTerm);
-
-        if (
-          nextStatus === 'Delivered' &&
-          !canDeliver(remainingAmount, creditTerm)
-        ) {
-          throw new ConflictException(
-            `Payment is not completed. Cannot deliver order with outstanding payment of ${remainingAmount}. Full payment is required for this credit term.`,
-          );
-        }
-
-        const allowWithoutAdvance = new Set(['Received', 'Rejected']);
-        if (
-          nextStatus !== 'Delivered' &&
-          !allowWithoutAdvance.has(nextStatus) &&
-          !canStartDesign(paidAmount, grandTotal, creditTerm)
-        ) {
-          throw new ConflictException(
-            `Payment advance not met. Cannot change status to "${nextStatus}" until at least ${required}% of the job price is received (current credit term).`,
-          );
-        }
-      }
-
-      const componentsTotalCost = this.calculateComponentsTotalCost(updateOrderItemDto.components);
-
-      // Update the order item
-      await queryRunner.manager.update(OrderItems, id, {
-        orderId: updateOrderItemDto.orderId,
-        itemId: updateOrderItemDto.itemId,
-        quantity: updateOrderItemDto.quantity,
-        serviceId: updateOrderItemDto.serviceId,
-        width: updateOrderItemDto.width !== null && updateOrderItemDto.width !== undefined
-          ? parseFloat(updateOrderItemDto.width.toString())
-          : null,
-        height: updateOrderItemDto.height !== null && updateOrderItemDto.height !== undefined
-          ? parseFloat(updateOrderItemDto.height.toString())
-          : null,
-        discount: parseFloat((updateOrderItemDto.discount || 0).toString()),
-        level: updateOrderItemDto.level,
-        totalAmount: parseFloat((updateOrderItemDto.totalAmount || 0).toString()),
-        adminApproval: updateOrderItemDto.adminApproval,
-        uomId: updateOrderItemDto.uomId,
-        unitPrice: parseFloat((updateOrderItemDto.unitPrice || 0).toString()),
-        description: updateOrderItemDto.description,
-        isDiscounted: updateOrderItemDto.isDiscounted,
-        status: updateOrderItemDto.status,
-        pricingId: updateOrderItemDto.pricingId,
-        unit: parseFloat((updateOrderItemDto.unit || 0).toString()),
-        baseUomId: updateOrderItemDto.baseUomId,
-        ...(quantityProducedToSet !== undefined ? { quantityProduced: quantityProducedToSet } : {}),
-        ...(updateOrderItemDto.components !== undefined ? { totalCost: componentsTotalCost } : {}),
-      });
-
-      if (updateOrderItemDto.components !== undefined) {
-        await queryRunner.manager.delete(OrderItemComponent, { orderItemId: id });
-        const components = this.buildOrderItemComponents(id, updateOrderItemDto.components);
-
-        if (components.length > 0) {
-          await queryRunner.manager.save(OrderItemComponent, components);
-        }
-      }
-
-      // Update order status based on all order items
-      await this.updateOrderStatus(updateOrderItemDto.orderId, queryRunner);
-
-      await queryRunner.commitTransaction();
-
-      return await this.orderItemsRepository.findOne({
-        where: { id },
-        relations: ['order', 'item', 'service', 'pricing', 'uom', 'components', 'components.item', 'components.uom'],
-      });
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      console.error('Error updating order item:', error);
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
+  private async authorize(m:EntityManager,id:string,user:Staff,action:string){
+    const order=await m.createQueryBuilder(Order,'o').innerJoin('o.orderItems','line','line.id=:id',{id}).setLock('pessimistic_write').getOneOrFail();
+    requireRelease(order,action==='Delivery');
+    const line=await m.findOneOrFail(OrderItems,{where:{id}});
+    if(['Print','Production'].includes(action)){
+      allow(user,'OPERATOR','SUPERVISOR');
+      if(user.roles==='OPERATOR'&&!(await m.query('SELECT 1 FROM user_machine u JOIN items i ON i.machineId=u.machineId WHERE u.userId=? AND i.id=?',[user.id,line.itemId])).length)throw new ConflictException('Machine is not assigned to this operator');
+      if(!['Approved','Production','Quality Control','Printed'].includes(line.status))throw new ConflictException('Design must be ready for print');
+    }else if(action==='Quality control'){
+      allow(user,'OPERATOR','SUPERVISOR');
+      if(!['Approved','Production','Quality Control','Printed','Completed'].includes(line.status))throw new ConflictException('Print must be ready for QC');
+    }else if(action==='Delivery'){
+      allow(user,'RECEPTION','SUPERVISOR');
+    }else if(action==='Edited'){
+      allow(user,'GRAPHIC_DESIGNER','SUPERVISOR');
+      if(!['Received','Rejected'].includes(line.status))throw new ConflictException('Already submitted');
+    }else if(action==='Approved'||action==='Rejected'){
+      allow(user,'SUPERVISOR','RECEPTION');
+    }else allow(user,'SUPERVISOR');
+    return {order,line};
   }
 
-  async remove(id: string) {
-    const orderItem = await this.orderItemsRepository.findOne({
-      where: { id },
-      relations: ['order'],
+  async update(id:string,dto:UpdateOrderItemDto,user:Staff){
+    return this.dataSource.transaction(async m=>{
+      const {order,line}=await this.authorize(m,id,user,dto.status);
+      if(dto.orderId&&dto.orderId!==order.id)throw new ConflictException('Order mismatch');
+      if(dto.status==='Edited'||dto.status==='Approved'&&line.status==='Edited')line.status='Approved';
+      else if(dto.status==='Rejected'&&!Number(line.quantityProduced))line.status='Rejected';
+      else throw new BadRequestException('Use the relevant quantity action');
+      record(order,user,line.status+' / '+id);
+      await m.save(order);await m.save(line);
+      await this.updateOrderStatus(order.id,{manager:m});
+      return {id,status:line.status};
     });
-
-    if (!orderItem) {
-      throw new NotFoundException('Order item not found');
-    }
-
-    const orderId = orderItem.orderId;
-    await this.orderItemsRepository.remove(orderItem);
-
-    // Update order status after removal
-    await this.updateOrderStatus(orderId);
-
-    return { message: `Order item with ID ${id} removed successfully` };
   }
 
   private async updateOrderStatus(orderId: string, queryRunner?: any) {

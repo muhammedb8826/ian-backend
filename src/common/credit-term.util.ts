@@ -46,18 +46,14 @@ export const canStartDesign = (
   return paidPercent + 1e-9 >= required;
 };
 
-/**
- * Delivery gate:
- * - full_payment: remaining must be ~0
- * - credit terms: outstanding balance allowed
- */
+/** Only full credit can leave with an outstanding balance. */
 export const canDeliver = (
   remainingAmount: number,
   creditTerm?: string | CreditTerm | null,
 ): boolean => {
   const term = normalizeCreditTerm(creditTerm);
-  if (term === CreditTerm.FULL_PAYMENT) {
-    return (Number(remainingAmount) || 0) <= 1e-9;
+  if (term !== CreditTerm.FULL_CREDIT) {
+    return Number.isFinite(remainingAmount) && remainingAmount <= 1e-9;
   }
   return true;
 };

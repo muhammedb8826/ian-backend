@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
+import { Req, Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
@@ -8,31 +8,13 @@ import { RequirePermissions } from '../decorators';
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) { }
 
-    @RequirePermissions('orders.create', 'orders.update')
+
+  @RequirePermissions('orders.create')
   @Post()
-  create(@Body() createOrderDto: CreateOrderDto) {
-    return this.ordersService.create(createOrderDto);
-  }
-
-    @RequirePermissions('orders.create', 'orders.update')
-  @Post('debug')
-  async debugCreate(@Body() createOrderDto: CreateOrderDto) {
-    try {
-      console.log('Debug: Received order data:', JSON.stringify(createOrderDto, null, 2));
-      const result = await this.ordersService.create(createOrderDto);
-      console.log('Debug: Order created successfully:', result.id);
-      return result;
-    } catch (error) {
-      console.error('Debug: Error creating order:', {
-        message: error.message,
-        stack: error.stack,
-        code: error.code,
-        sqlMessage: error.sqlMessage
-      });
-      throw error;
-    }
-  }
-
+  create(@Body() dto:CreateOrderDto,@Req() req){return this.ordersService.create(dto,req.user)}
+  @RequirePermissions('payments.manage')
+  @Patch(':id/finance')
+  finance(@Param('id') id:string,@Body() body:any,@Req() req){return this.ordersService.finance(id,body,req.user)}
   @Get()
   async findAll(
     @Query('page') page: number = 1,
@@ -60,21 +42,23 @@ export class OrdersController {
   }
 
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() updateOrderDto: UpdateOrderDto) {
-    return this.ordersService.update(id, updateOrderDto);
+  async update(@Param('id') id: string, @Body() updateOrderDto: UpdateOrderDto,@Req() req) {
+    return this.ordersService.update(id, updateOrderDto,req.user);
   }
 
-  @RequirePermissions('orders.create', 'orders.update')
+  @RequirePermissions('orders.delete')
   @Delete(':id')
   async remove(@Param('id') id: string) {
     return this.ordersService.remove(id);
   }
 
+  @RequirePermissions('reports.read')
   @Get(':id/profit')
   async calculateProfit(@Param('id') id: string) {
     return this.ordersService.calculateOrderProfit(id);
   }
 
+  @RequirePermissions('reports.read')
   @Get('profit/filtered')
   async calculateFilteredProfit(
     @Query('startDate') startDate?: string,
@@ -94,6 +78,7 @@ export class OrdersController {
     );
   }
 
+  @RequirePermissions('reports.read')
   @Get('report/company')
   async generateCompanyReport(
     @Query('page') page: number = 1,
