@@ -1,5 +1,5 @@
-import {Req} from '@nestjs/common';
-import {allow} from '../orders/handoff';
+import { Req } from '@nestjs/common';
+import { allow, allowPerm } from '../orders/handoff';
 import {
   Body,
   Controller,
@@ -14,10 +14,15 @@ import { ProformaInvoicesService } from './proforma-invoices.service';
 import { CreateProformaInvoiceDto } from './dto/create-proforma-invoice.dto';
 import { UpdateProformaInvoiceDto } from './dto/update-proforma-invoice.dto';
 import { RequirePermissions } from '../decorators';
+
 @Controller('proforma-invoices')
 @RequirePermissions('customers.read', 'customers.manage', 'proformas.read')
 export class ProformaInvoicesController {
   constructor(private readonly proformaInvoicesService: ProformaInvoicesService) {}
+
+  private staff(req: any) {
+    return { ...req.user, permissions: req.permissionCodes };
+  }
 
   @RequirePermissions('proformas.create')
   @Post()
@@ -53,10 +58,12 @@ export class ProformaInvoicesController {
     return this.proformaInvoicesService.remove(id);
   }
 
-  @RequirePermissions('proformas.read')
+  /** Permission matrix: Approve jobs = Admin / Supervisor only */
+  @RequirePermissions('jobs.approve')
   @Post(':id/approve')
-  approve(@Param('id') id: string,@Req() req) {allow(req.user,'SUPERVISOR');
-    return this.proformaInvoicesService.approve(id,req.user.id);
+  approve(@Param('id') id: string, @Req() req) {
+    allowPerm(this.staff(req), 'jobs.approve');
+    return this.proformaInvoicesService.approve(id, req.user.id);
   }
 
   @RequirePermissions('proformas.workflow')
@@ -71,9 +78,10 @@ export class ProformaInvoicesController {
     return this.proformaInvoicesService.accept(id);
   }
 
-  @RequirePermissions('proformas.read')
+  @RequirePermissions('jobs.reject', 'jobs.approve')
   @Post(':id/reject')
-  reject(@Param('id') id: string,@Req() req) {allow(req.user,'SUPERVISOR');
+  reject(@Param('id') id: string, @Req() req) {
+    allowPerm(this.staff(req), 'jobs.reject', 'jobs.approve');
     return this.proformaInvoicesService.reject(id);
   }
 
@@ -85,13 +93,14 @@ export class ProformaInvoicesController {
   ) {
     return this.proformaInvoicesService.reopen(
       id,
-      body?.status==='Draft'?'Draft':'PendingApproval',
+      body?.status === 'Draft' ? 'Draft' : 'PendingApproval',
     );
   }
 
   @RequirePermissions('proformas.workflow')
   @Post(':id/convert-to-order')
-  convertToOrder(@Param('id') id: string,@Req() req) {allow(req.user,'RECEPTION');
-    return this.proformaInvoicesService.convertToOrder(id,req.user);
+  convertToOrder(@Param('id') id: string, @Req() req) {
+    allow(req.user, 'RECEPTION');
+    return this.proformaInvoicesService.convertToOrder(id, req.user);
   }
 }

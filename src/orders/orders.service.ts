@@ -28,6 +28,31 @@ import {
 
 @Injectable()
 export class OrdersService {
+  private dayStamp(value: Date | string) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(d.getTime())) {
+      throw new BadRequestException('Enter a valid date');
+    }
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  private validateOrderDates(
+    orderDate?: Date | string | null,
+    deliveryDate?: Date | string | null,
+  ) {
+    if (orderDate == null || orderDate === '') {
+      throw new BadRequestException('Order date is required');
+    }
+    if (deliveryDate == null || deliveryDate === '') {
+      throw new BadRequestException('Delivery date is required');
+    }
+    if (this.dayStamp(deliveryDate) < this.dayStamp(orderDate)) {
+      throw new BadRequestException(
+        'Delivery date cannot be earlier than the order date',
+      );
+    }
+  }
+
   constructor(
     @InjectRepository(Order)
     private readonly orderRepository: Repository<Order>,
@@ -239,14 +264,15 @@ export class OrdersService {
  const [quote]=proformaId?await queryRunner.query("SELECT series,customerId,status,pricesLocked,approvedBy,convertedOrderId,grandTotal FROM proforma_invoices WHERE id=? FOR UPDATE",[proformaId]):[];
  if(proformaId&&(!quote||quote.status!=='Accepted'||!quote.pricesLocked||quote.convertedOrderId||quote.customerId!==customer.id||quote.series!==createOrderDto.series||Math.abs(quote.grandTotal-createOrderDto.grandTotal)>.01))throw new ConflictException('Proforma changed or already converted. Refresh the order.');
  if(!customer.phone?.trim())throw new BadRequestException('Representative contact required');
+ this.validateOrderDates(createOrderDto.orderDate, createOrderDto.deliveryDate);
  const handoff:import('./handoff').Handoff={customerId:customer.id,request:quote?undefined:request,proforma:proformaId,history:[]};
  
       const order = this.orderRepository.create({
         series:createOrderDto.series,handoff,
         customerId: createOrderDto.customerId,
         status:'Pending',
-        orderDate: createOrderDto.orderDate ? new Date(createOrderDto.orderDate) : new Date(),
-        deliveryDate: createOrderDto.deliveryDate ? new Date(createOrderDto.deliveryDate) : new Date(),
+        orderDate: new Date(createOrderDto.orderDate),
+        deliveryDate: new Date(createOrderDto.deliveryDate),
         orderSource: createOrderDto.orderSource,
         totalAmount: parseFloat((createOrderDto.totalAmount || 0).toString()),
         tax: parseFloat((createOrderDto.tax || 0).toString()),
@@ -671,6 +697,10 @@ export class OrdersService {
  if(current.handoff?.released||existingOrder.orderItems.some(l=>l.quantityProduced>0||l.quantityDelivered>0))throw new ConflictException('Production specifications are locked after Finance release');
  const term=await queryRunner.manager.findOneOrFail(PaymentTerm,{where:{orderId:id}});
  if(Number(term.totalAmount)>Number(orderData.grandTotal))throw new ConflictException('Review existing payments before reducing price');
+ this.validateOrderDates(
+   orderData.orderDate ?? current.orderDate,
+   orderData.deliveryDate ?? current.deliveryDate,
+ );
  record(current,user,(approve?'Approved':'Revised')+' order / ETB '+current.grandTotal+' to '+orderData.grandTotal);
  current.handoff.request=quote?undefined:request;current.handoff.proforma=quote?.id;
  
@@ -678,8 +708,8 @@ export class OrdersService {
         handoff:current.handoff,series:current.series,
         customerId: orderData.customerId,
         status:current.status,
-        orderDate: orderData.orderDate ? new Date(orderData.orderDate) : new Date(),
-        deliveryDate: orderData.deliveryDate ? new Date(orderData.deliveryDate) : new Date(),
+        orderDate: orderData.orderDate ? new Date(orderData.orderDate) : current.orderDate,
+        deliveryDate: orderData.deliveryDate ? new Date(orderData.deliveryDate) : current.deliveryDate,
         orderSource: orderData.orderSource,
         totalAmount: parseFloat((orderData.totalAmount || 0).toString()),
         tax: parseFloat((orderData.tax || 0).toString()),

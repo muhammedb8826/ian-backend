@@ -7,10 +7,18 @@ import {PaymentTransaction} from '../entities/payment-transaction.entity';
 import {CreditTerm} from '../enums/credit-term.enum';
 import {canStartDesign,canDeliver,requiredPercentForCreditTerm} from '../common/credit-term.util';
 
-export type Staff={id:string;roles:string};
+export type Staff={id:string;roles:string;permissions?:string[]};
 export type Handoff={customerId:string;request?:string;proforma?:string;released?:boolean;confirmed?:boolean;history:{actor:string;role:string;action:string;at:string}[]};
 export function allow(user:Staff,...roles:string[]){
  if(!user?.id||!['ADMIN',...roles].includes(user.roles))throw new ForbiddenException('This action belongs to '+roles.join(' or '));
+}
+/** Permission-first gate: ADMIN role or any listed permission code. */
+export function allowPerm(user:Staff,...codes:string[]){
+ if(!user?.id)throw new ForbiddenException('Authentication required');
+ if(user.roles==='ADMIN')return;
+ const set=new Set(user.permissions||[]);
+ if(codes.some(c=>set.has(c)))return;
+ throw new ForbiddenException('Missing permission (need one of: '+codes.join(', ')+')');
 }
 export function record(order:Order,user:Staff,action:string){
  order.handoff??={customerId:order.customerId,history:[]};
@@ -40,6 +48,7 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  if(!order.handoff?.confirmed&&complete(items))return 'Finance (Gate 2)';
  const needsDesign=items.some(l=>['Received','Rejected'].includes(l.status));
  if(needsDesign)return 'Design';
+ if(items.some(l=>l.status==='Edited'))return 'Supervisor';
  const needsPrint=items.some(l=>{
   const ordered=qty(l.quantity);const produced=qty(l.quantityProduced);
   return produced<ordered-1e-9&&['Approved','Production','Quality Control','Printed'].includes(l.status);
@@ -52,7 +61,7 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
 }
 const cents=(n:number)=>Math.round(n*100);
 export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff){
- allow(user,'FINANCE');
+ allowPerm(user,'jobs.release','jobs.confirm','jobs.payment','payments.manage');
  const lock={mode:'pessimistic_write' as const};
  const order=await m.findOneOrFail(Order,{where:{id},lock});
  checkCustomer(order,body.customerId);

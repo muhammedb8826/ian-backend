@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional } from 'class-validator';
+import { IsDateString, IsEnum, IsNotEmpty, IsOptional } from 'class-validator';
 import { CreateProformaInvoiceItemDto } from './create-proforma-invoice-item.dto';
 import { CreditTerm } from 'src/enums/credit-term.enum';
 
@@ -6,9 +6,15 @@ export class CreateProformaInvoiceDto {
   series: string;
   customerId: string;
   status?: string;
-  issueDate?: Date | string;
+  @IsNotEmpty({ message: 'Issue date is required' })
+  @IsDateString({}, { message: 'Issue date must be a valid date' })
+  issueDate: Date | string;
+  @IsOptional()
+  @IsDateString({}, { message: 'Valid until must be a valid date' })
   validUntil?: Date | string;
-  deliveryDate?: Date | string;
+  @IsNotEmpty({ message: 'Delivery date is required' })
+  @IsDateString({}, { message: 'Delivery date must be a valid date' })
+  deliveryDate: Date | string;
   orderSource?: string;
   totalAmount: number;
   tax: number;

@@ -1,4 +1,4 @@
-import {Staff,record,allow,requireRelease} from '../orders/handoff';
+import {Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager} from 'typeorm';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -17,6 +17,7 @@ import { RecordStepQuantityDto } from './dto/record-step-quantity.dto';
 import { BomService } from 'src/bom/bom.service';
 import { OrderItemEvent, OrderItemEventType } from 'src/entities/order-item-event.entity';
 import { canDeliver } from 'src/common/credit-term.util';
+import { RbacService } from '../rbac/rbac.service';
 
 @Injectable()
 export class OrderItemsService {
@@ -35,7 +36,16 @@ export class OrderItemsService {
     private readonly orderItemEventRepository: Repository<OrderItemEvent>,
     private readonly dataSource: DataSource,
     private readonly bomService: BomService,
+    private readonly rbacService: RbacService,
   ) {}
+
+  private async withPermissions(user: Staff): Promise<Staff> {
+    if (user.permissions?.length) return user;
+    return {
+      ...user,
+      permissions: await this.rbacService.getPermissionCodesForUser(user.id),
+    };
+  }
 
   private clampNonNegativeFloat(value: any): number {
     const n = parseFloat((value ?? 0).toString());
@@ -199,8 +209,14 @@ export class OrderItemsService {
       ]
     });
     if(!['OPERATOR','GRAPHIC_DESIGNER'].includes(user.roles))return lines;
+    const released=!!lines[0]?.order?.handoff?.released;
+    if(!released)return [];
+    // Designers may view the job after submit (read-only); actions stay limited to Received/Rejected in UI + authorize.
+    if(user.roles==='GRAPHIC_DESIGNER'){
+      return lines.map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
+    }
     const machines=await this.dataSource.query('SELECT machineId FROM user_machine WHERE userId=?',[user.id]);
-    return lines.filter(l=>l.order.handoff?.released&&(user.roles==='OPERATOR'?machines.some(m=>m.machineId===l.item?.machineId)&&['Approved','Production','Quality Control'].includes(l.status):['Received','Rejected'].includes(l.status))).map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
+    return lines.filter(l=>machines.some(m=>m.machineId===l.item?.machineId)&&['Approved','Production','Quality Control','Printed','Completed'].includes(l.status)).map(l=>({...l,order:{id:l.order.id,series:l.order.series},pricing:undefined,price:undefined,totalAmount:undefined}));
   }
 
   async findAllOrderItems(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item?: string, status?: string) {
@@ -625,35 +641,45 @@ export class OrderItemsService {
 
 
   private async authorize(m:EntityManager,id:string,user:Staff,action:string){
+    const actor=await this.withPermissions(user);
     const order=await m.createQueryBuilder(Order,'o').innerJoin('o.orderItems','line','line.id=:id',{id}).setLock('pessimistic_write').getOneOrFail();
     requireRelease(order,action==='Delivery');
     const line=await m.findOneOrFail(OrderItems,{where:{id}});
     if(['Print','Production'].includes(action)){
-      allow(user,'OPERATOR','SUPERVISOR');
-      if(user.roles==='OPERATOR'&&!(await m.query('SELECT 1 FROM user_machine u JOIN items i ON i.machineId=u.machineId WHERE u.userId=? AND i.id=?',[user.id,line.itemId])).length)throw new ConflictException('Machine is not assigned to this operator');
+      allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
+      if(actor.roles==='OPERATOR'&&!(await m.query('SELECT 1 FROM user_machine u JOIN items i ON i.machineId=u.machineId WHERE u.userId=? AND i.id=?',[actor.id,line.itemId])).length)throw new ConflictException('Machine is not assigned to this operator');
       if(!['Approved','Production','Quality Control','Printed'].includes(line.status))throw new ConflictException('Design must be ready for print');
     }else if(action==='Quality control'){
-      allow(user,'OPERATOR','SUPERVISOR');
+      allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
       if(!['Approved','Production','Quality Control','Printed','Completed'].includes(line.status))throw new ConflictException('Print must be ready for QC');
     }else if(action==='Delivery'){
-      allow(user,'RECEPTION','SUPERVISOR');
+      // Permission matrix: Confirm delivery = Admin / Supervisor
+      allowPerm(actor,'jobs.deliver');
     }else if(action==='Edited'){
-      allow(user,'GRAPHIC_DESIGNER','SUPERVISOR');
+      // Permission matrix: Upload and transfer designs = Admin / Design
+      allowPerm(actor,'jobs.designProgress','jobs.transfer');
       if(!['Received','Rejected'].includes(line.status))throw new ConflictException('Already submitted');
-    }else if(action==='Approved'||action==='Rejected'){
-      allow(user,'SUPERVISOR','RECEPTION');
-    }else allow(user,'SUPERVISOR');
-    return {order,line};
+    }else if(action==='Approved'){
+      // Permission matrix: Approve jobs = Admin / Supervisor
+      allowPerm(actor,'jobs.approve');
+      if(!['Edited','Received','Rejected'].includes(line.status))throw new ConflictException('Nothing to approve');
+    }else if(action==='Rejected'){
+      allowPerm(actor,'jobs.reject','jobs.return');
+      if(Number(line.quantityProduced))throw new ConflictException('Cannot reject after production started');
+    }else allowPerm(actor,'jobs.approve','jobs.resolve');
+    return {order,line,actor};
   }
 
   async update(id:string,dto:UpdateOrderItemDto,user:Staff){
     return this.dataSource.transaction(async m=>{
-      const {order,line}=await this.authorize(m,id,user,dto.status);
+      const {order,line,actor}=await this.authorize(m,id,user,dto.status);
       if(dto.orderId&&dto.orderId!==order.id)throw new ConflictException('Order mismatch');
-      if(dto.status==='Edited'||dto.status==='Approved'&&line.status==='Edited')line.status='Approved';
+      // Designer submits Edited; Supervisor must Approve separately (matrix).
+      if(dto.status==='Edited'&&['Received','Rejected'].includes(line.status))line.status='Edited';
+      else if(dto.status==='Approved'&&['Edited','Received','Rejected'].includes(line.status))line.status='Approved';
       else if(dto.status==='Rejected'&&!Number(line.quantityProduced))line.status='Rejected';
       else throw new BadRequestException('Use the relevant quantity action');
-      record(order,user,line.status+' / '+id);
+      record(order,actor,line.status+' / '+id);
       await m.save(order);await m.save(line);
       await this.updateOrderStatus(order.id,{manager:m});
       return {id,status:line.status};

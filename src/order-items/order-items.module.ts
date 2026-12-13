@@ -9,10 +9,12 @@ import { PaymentTerm } from 'src/entities/payment-term.entity';
 import { OrderItemComponent } from 'src/entities/order-item-component.entity';
 import { OrderItemEvent } from 'src/entities/order-item-event.entity';
 import { BomModule } from 'src/bom/bom.module';
+import { RbacModule } from 'src/rbac/rbac.module';
 
 @Module({
   imports: [
     BomModule,
+    RbacModule,
     TypeOrmModule.forFeature([OrderItems, Order, OperatorStock, PaymentTerm, OrderItemComponent, OrderItemEvent]),
   ],
   controllers: [OrderItemsController],

@@ -12,9 +12,11 @@ export class OrdersController {
   @RequirePermissions('orders.create')
   @Post()
   create(@Body() dto:CreateOrderDto,@Req() req){return this.ordersService.create(dto,req.user)}
-  @RequirePermissions('payments.manage')
+  @RequirePermissions('payments.manage', 'jobs.release', 'jobs.confirm', 'jobs.payment')
   @Patch(':id/finance')
-  finance(@Param('id') id:string,@Body() body:any,@Req() req){return this.ordersService.finance(id,body,req.user)}
+  finance(@Param('id') id:string,@Body() body:any,@Req() req){
+    return this.ordersService.finance(id,body,{...req.user,permissions:req.permissionCodes})
+  }
   @Get()
   async findAll(
     @Query('page') page: number = 1,
