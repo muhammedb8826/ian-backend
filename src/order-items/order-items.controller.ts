@@ -15,19 +15,19 @@ export class OrderItemsController {
     return { ...req.user, permissions: req.permissionCodes };
   }
 
-  @RequirePermissions('jobs.progress', 'jobs.finish', 'orders.update')
+  @RequirePermissions('jobs.progress', 'jobs.finish')
   @Post(':id/record-production')
   async recordProduction(@Param('id') id: string, @Body() dto: RecordProductionDto, @Req() req) {
     return this.orderItemsService.recordProduction(id, dto, this.staff(req));
   }
 
-  @RequirePermissions('jobs.progress', 'jobs.finish', 'orders.update')
+  @RequirePermissions('jobs.progress', 'jobs.finish')
   @Post(':id/record-print')
   async recordPrint(@Param('id') id: string, @Body() dto: RecordPrintDto, @Req() req) {
     return this.orderItemsService.recordPrint(id, dto, this.staff(req));
   }
 
-  @RequirePermissions('jobs.progress', 'jobs.finish', 'orders.update')
+  @RequirePermissions('jobs.progress', 'jobs.finish', 'jobs.approve')
   @Post(':id/record-quality-control')
   async recordQualityControl(@Param('id') id: string, @Body() dto: RecordStepQuantityDto, @Req() req) {
     return this.orderItemsService.recordQualityControl(id, dto, this.staff(req));

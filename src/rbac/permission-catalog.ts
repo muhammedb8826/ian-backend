@@ -87,7 +87,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 
 /** Default grants for seeded system roles (editable later in UI). Matches permission matrix. */
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
-  ADMIN: PERMISSION_CATALOG.map((p) => p.code),
+  ADMIN: PERMISSION_CATALOG.map((p) => p.code).filter(code => code !== 'jobs.deliver'),
   USER: ['account.manage', 'dashboard.view', 'jobs.return'],
   SUPERVISOR: [
     'dashboard.view',
@@ -109,7 +109,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'jobs.approve',
     'jobs.reject',
     'jobs.reprice',
-    'jobs.deliver',
     'jobs.return',
     'jobs.resolve',
   ],
@@ -133,6 +132,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'catalog.read',
     'files.read',
     'jobs.submit',
+    'jobs.deliver',
     'jobs.return',
     'jobs.resolve',
   ],
@@ -232,10 +232,10 @@ export const SYSTEM_ROLES: Array<{
   name: string;
   description: string;
 }> = [
-  { code: 'SUPERVISOR', name:'Supervisor',description:'Order approvals and handover' },
+  { code: 'SUPERVISOR', name:'Supervisor',description:'Order approvals and delivery oversight' },
   { code: 'ADMIN', name: 'Administrator', description: 'Full system access' },
   { code: 'USER', name: 'User', description: 'Minimal access' },
-  { code: 'RECEPTION', name: 'Reception', description: 'Sales desk' },
+  { code: 'RECEPTION', name: 'Reception', description: 'Sales desk and customer handover' },
   { code: 'FINANCE', name: 'Finance', description: 'Financial operations' },
   { code: 'OPERATOR', name: 'Operator', description: 'Production operator' },
   {

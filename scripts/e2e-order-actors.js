@@ -99,8 +99,7 @@ async function run() {
         name: roles,
         isActive: true,
       });
-      const codes =
-        roles === A ? Object.keys(perms) : DEFAULT_ROLE_PERMISSIONS[roles];
+      const codes = DEFAULT_ROLE_PERMISSIONS[roles];
       await repo('rbac_role_permission').insert(
         [...new Set(codes)].map((code) => ({
           id: randomUUID(),
@@ -120,6 +119,23 @@ async function run() {
       tokens[roles] = (
         await call(roles, 'post', 'signin', { email, password })
       ).tokens.accessToken;
+    }
+    const { ReceptionDelivery1791000000000 } = require('../src/migrations/1791000000000-ReceptionDelivery');
+    const migration = new ReceptionDelivery1791000000000();
+    const runner = db.createQueryRunner();
+    try {
+      const deliveryRoles = async () => (await runner.query(
+        "SELECT r.code FROM rbac_role r JOIN rbac_role_permission rp ON r.id=rp.roleId JOIN rbac_permission p ON p.id=rp.permissionId WHERE p.code='jobs.deliver' ORDER BY r.code"
+      )).map(row=>row.code);
+      assert.deepEqual(await deliveryRoles(), [R]);
+      await migration.down(runner);
+      assert.deepEqual(await deliveryRoles(), [A,S]);
+      await migration.up(runner);
+      await migration.up(runner);
+      assert.deepEqual(await deliveryRoles(), [R]);
+      console.log('PASS delivery migration and rollback');
+    } finally {
+      await runner.release();
     }
     const customerId = await add('customers', {
       customerType: 'walk_in',
@@ -270,7 +286,9 @@ async function run() {
       const issue = 'sale-items/' + sale.saleItems[0].id;
       await call(W, 'patch', issue, { ...request, status: 'Stocked-out' });
       assert.equal(await stock(), initial - 2);
+      await call(R, 'post', item + '/record-print', {mode:'ALL'}, true);
       await print();
+      await call(R, 'post', item + '/record-quality-control', {additionalQuantity:1}, true);
       await sign(true);
       const qc = () =>
         call(S, 'post', item + '/record-quality-control', {
@@ -288,7 +306,7 @@ async function run() {
           { additionalQuantity: 2 },
           deny,
         );
-      await deliver(S, true);
+      await deliver(R, true);
       if (advance > 0 && advance < 230) {
         await sign(true);
         finance.transactions.push(receipt(230 - advance));
@@ -297,9 +315,16 @@ async function run() {
       finance.transactions = (await state()).paymentTerm[0].transactions;
       await sign(true);
       await deliver(O, true);
-      await deliver(S, false);
+      await deliver(S, true);
+      await deliver(A, true);
+      await deliver(F, true);
+      await deliver(D, true);
+      await deliver(W, true);
+      assert.equal((await state()).nextDepartment, 'Reception (Delivery)');
+      await deliver(R, false);
       const final = await state();
       assert.equal(final.status, 'Delivered');
+      assert.equal(final.handoff.history.at(-1).actor, ids[R]);
       assert.equal(final.handoff.confirmed, true);
       assert.equal(
         Number(final.paymentTerm[0].remainingAmount),

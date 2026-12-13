@@ -1,6 +1,6 @@
 import {productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager} from 'typeorm';
-import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ForbiddenException, ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { CreateOrderItemDto } from './dto/create-order-item.dto';
@@ -624,7 +624,7 @@ export class OrderItemsService {
         status: nextStatus,
       });
 
-      record(order,user,action+' / '+orderItemId);await queryRunner.manager.save(order);
+      record(order,user,action+' / '+orderItemId+' / quantity '+additional);await queryRunner.manager.save(order);
       await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
       return this.orderItemsRepository.findOne({
@@ -646,15 +646,17 @@ export class OrderItemsService {
     requireRelease(order,action==='Delivery');
     const line=await m.findOneOrFail(OrderItems,{where:{id}});
     if(['Print','Production'].includes(action)){
-      allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
+      allowPerm(actor,'jobs.progress', 'jobs.finish');
       if(actor.roles==='OPERATOR'&&!(await m.query('SELECT 1 FROM user_machine u JOIN items i ON i.machineId=u.machineId WHERE u.userId=? AND i.id=?',[actor.id,line.itemId])).length)throw new ConflictException('Machine is not assigned to this operator');
       if(!productionStatuses.includes(line.status))throw new ConflictException('Design must be ready for print');
     }else if(action==='Quality control'){
-      allowPerm(actor,'jobs.progress','jobs.finish','orders.update');
+      allowPerm(actor,'jobs.progress', 'jobs.finish', 'jobs.approve');
       if(!['Approved','Production','Quality Control','Printed','Completed'].includes(line.status))throw new ConflictException('Print must be ready for QC');
     }else if(action==='Delivery'){
-      // Permission matrix: Confirm delivery = Admin / Supervisor
-      allowPerm(actor,'jobs.deliver');
+      // Handover requires an explicit grant, even for administrators.
+      if (!actor.permissions?.includes('jobs.deliver')) {
+        throw new ForbiddenException('Customer handover requires delivery permission');
+      }
     }else if(action==='Edited'){
       // Permission matrix: Upload and transfer designs = Admin / Design
       allowPerm(actor,'jobs.designProgress','jobs.transfer');
