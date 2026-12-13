@@ -8,6 +8,7 @@ import { RequirePermissions } from '../decorators';
 export class SalesController {
   constructor(private readonly salesService: SalesService) {}
 
+  @RequirePermissions('store_requests.create', 'store_requests.manage')
   @Post()
   create(@Body() createSaleDto: CreateSaleDto) {
     return this.salesService.create(createSaleDto);
@@ -42,11 +43,13 @@ export class SalesController {
     return this.salesService.findOne(id);
   }
 
+  @RequirePermissions('store_requests.create', 'store_requests.manage')
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateSaleDto: UpdateSaleDto) {
     return this.salesService.update(id, updateSaleDto);
   }
 
+  @RequirePermissions('store_requests.create', 'store_requests.manage')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.salesService.remove(id);

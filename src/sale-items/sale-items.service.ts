@@ -1,4 +1,13 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { requestFields } from './request-fields';
+import { Sale } from '../entities/sale.entity';
+import { SalesItemNote } from '../entities/sales-item-note.entity';
+import { allowPerm, Staff } from '../orders/handoff';
+import {
+  ForbiddenException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateSaleItemDto } from './dto/create-sale-item.dto';
@@ -12,42 +21,14 @@ export class SaleItemsService {
   constructor(
     @InjectRepository(SaleItems)
     private readonly saleItemRepository: Repository<SaleItems>,
-    @InjectRepository(Item)
-    private readonly itemRepository: Repository<Item>,
-    @InjectRepository(OperatorStock)
-    private readonly operatorStockRepository: Repository<OperatorStock>,
   ) {}
 
   async create(createSaleItemDto: CreateSaleItemDto) {
-    try {
-      const saleItem = this.saleItemRepository.create({
-        saleId: createSaleItemDto.saleId,
-        itemId: createSaleItemDto.itemId,
-        uomId: createSaleItemDto.uomId,
-        baseUomId: createSaleItemDto.baseUomId,
-        unit: parseFloat(createSaleItemDto.unit.toString()),
-        quantity: parseFloat(createSaleItemDto.quantity.toString()),
-        description: createSaleItemDto.description,
-        status: createSaleItemDto.status,
-      });
-
-      const savedSaleItem = await this.saleItemRepository.save(saleItem);
-
-      // Schedule status change if initially set to 'Stocked-out'
-      // if (savedSaleItem.status === 'Stocked-out') {
-      //   this.scheduleStatusChange(savedSaleItem.id, 24 * 60 * 60 * 1000); // 24 hours in milliseconds
-      // }
-
-      return savedSaleItem;
-    } catch (error) {
-      console.error('Error creating Sale Item:', error);
-
-      if (error.code === 'ER_DUP_ENTRY') {
-        throw new ConflictException('Unique constraint failed. Please check your data.');
-      }
-
-      throw new Error(`An unexpected error occurred: ${error.message}`);
-    }
+    return this.saleItemRepository.save(
+      this.saleItemRepository.create(
+        requestFields(createSaleItemDto, createSaleItemDto.saleId),
+      ),
+    );
   }
 
   async findAll(saleId: string) {
@@ -58,164 +39,96 @@ export class SaleItemsService {
     return saleItems;
   }
 
-  async update(id: string, updateSaleItemDto: UpdateSaleItemDto) {
-    // Start transaction to ensure consistency
-    return await this.saleItemRepository.manager.transaction(async (manager) => {
-      try {
-        // Fetch the sale item being updated
-        const saleItem = await manager.findOne(SaleItems, {
-          where: { id },
-          relations: ['item'],
+  async update(id: string, dto: UpdateSaleItemDto, actor: Staff) {
+    const status = dto.status;
+    if (status === 'Stocked-out') allowPerm(actor, 'jobs.issue');
+    else if (status === 'Cancelled') allowPerm(actor, 'jobs.returnStock');
+    else allowPerm(actor, 'store_requests.manage');
+
+    return this.saleItemRepository.manager.transaction(async (manager) => {
+      const lock = { mode: 'pessimistic_write' as const };
+      const line = await manager.findOne(SaleItems, { where: { id }, lock });
+      if (!line) throw new NotFoundException('Request line not found');
+      const issue = status === 'Stocked-out';
+      const returning = status === 'Cancelled' && line.status === 'Stocked-out';
+      const allowed = {
+        Requested: ['Approved', 'Rejected', 'Stocked-out'],
+        Approved: ['Stocked-out', 'Cancelled'],
+        Rejected: ['Approved'],
+        Cancelled: ['Approved', 'Rejected'],
+        'Stocked-out': ['Cancelled'],
+      };
+      if (!allowed[line.status]?.includes(status))
+        throw new ConflictException(
+          'Invalid stock transition from ' + line.status + ' to ' + status,
+        );
+      if (issue || returning) {
+        const sale = await manager.findOneByOrFail(Sale, { id: line.saleId });
+        if (sale.operatorId === actor.id)
+          throw new ForbiddenException(
+            'Another staff member must issue or return your materials',
+          );
+        // Lock the warehouse row before looking up the shared operator balance.
+        // This also serializes first issues when no operator stock row exists yet.
+        const item = await manager.findOneOrFail(Item, {
+          where: { id: line.itemId },
+          lock,
         });
-
-        if (!saleItem) {
-          throw new NotFoundException(`Sale Item with ID ${id} not found`);
-        }
-
-        // Fetch the related item
-        const relatedItem = saleItem.item;
-
-        if (!relatedItem) {
-          throw new NotFoundException(`Related item not found for Sale Item with ID ${id}`);
-        }
-
-        if (updateSaleItemDto.status === 'Requested' && relatedItem.quantity < updateSaleItemDto.quantity) {
-          throw new ConflictException('Requested quantity is more than available quantity');
-        }
-
-        // Calculate the new quantity based on the status
-        let newQuantity = relatedItem.quantity;
-        if (updateSaleItemDto.status === 'Cancelled') {
-          newQuantity = relatedItem.quantity + saleItem.unit;
-
-          // Check if operator stock exists and reduce its quantity
-          const operatorStock = await manager.findOne(OperatorStock, {
-            where: { itemId: relatedItem.id, status: 'Active' },
-          });
-
-          if (operatorStock) {
-            // Decrement the operator stock quantity
-            await manager.update(OperatorStock, operatorStock.id, {
-              quantity: operatorStock.quantity - saleItem.unit,
-            });
-          }
-        } else if (updateSaleItemDto.status === 'Stocked-out') {
-          newQuantity = relatedItem.quantity - saleItem.unit;
-
-          // Check if operator stock exists
-          const operatorStock = await manager.findOne(OperatorStock, {
-            where: { itemId: relatedItem.id, status: 'Active' },
-          });
-
-          if (operatorStock) {
-            // Increment the operator stock quantity
-            await manager.update(OperatorStock, operatorStock.id, {
-              quantity: operatorStock.quantity + saleItem.unit,
-            });
-          } else {
-            // Create new operator stock if it doesn't exist
-            await manager.save(OperatorStock, {
-              itemId: relatedItem.id,
-              uomId: saleItem.uomId,
-              quantity: saleItem.unit,
-              description: `Stocked-out for Sale Item ${saleItem.id}`,
-              status: 'Active',
-              baseUomId: saleItem.baseUomId,
-              unit: saleItem.unit,
-            });
-          }
-          
-          // this.scheduleStatusChange(id, 24 * 60 * 60 * 1000);
-        }
-
-        // Ensure that quantity cannot drop below zero
-        if (newQuantity < 0) {
-          throw new ConflictException(`Quantity cannot drop below zero for Sale Item with ID ${id}`);
-        }
-
-        // Update the related item with the new quantity
-        await manager.update(Item, relatedItem.id, { quantity: newQuantity });
-
-        // Update the sale item
-        const updatedSaleItem = await manager.save(SaleItems, {
-          id,
-          quantity: parseFloat(updateSaleItemDto.quantity.toString()),
-          description: updateSaleItemDto.description,
-          status: updateSaleItemDto.status,
-          unit: parseFloat(updateSaleItemDto.unit.toString()),
+        if (!Number.isFinite(line.unit) || line.unit <= 0)
+          throw new ConflictException('Invalid stock quantity');
+        const delta = issue ? line.unit : -line.unit;
+        if (item.quantity < delta)
+          throw new ConflictException('Insufficient warehouse stock');
+        const stock = await manager.findOne(OperatorStock, {
+          where: { itemId: item.id, status: 'Active' },
+          lock,
         });
-
-        return updatedSaleItem;
-      } catch (error) {
-        console.error('Error during Sale Item update:', error);
-
-        // Customize the error response to match frontend expectations
-        if (error instanceof ConflictException) {
-          throw new ConflictException({
-            statusCode: 409,
-            message: error.message,
-            error: 'Conflict',
+        const balance = (stock?.quantity ?? 0) + delta;
+        if (balance < 0)
+          throw new ConflictException(
+            'Insufficient unused stock to reverse this issue',
+          );
+        if (stock)
+          await manager.update(OperatorStock, stock.id, { quantity: balance });
+        else
+          await manager.save(OperatorStock, {
+            itemId: item.id,
+            uomId: line.uomId,
+            quantity: balance,
+            description: 'Stocked-out for Sale Item ' + id,
+            status: 'Active',
+            baseUomId: line.baseUomId,
+            unit: line.unit,
           });
-        }
-
-        if (error.code === 'ER_DUP_ENTRY') {
-          throw new ConflictException({
-            statusCode: 409,
-            message: 'Unique constraint failed. Please check your data.',
-            error: 'Conflict',
-          });
-        }
-
-        throw new Error('An unexpected error occurred: ' + error.message);
+        await manager.update(Item, item.id, {
+          quantity: item.quantity - delta,
+        });
       }
+      const now = new Date();
+      await manager.insert(SalesItemNote, {
+        saleItemId: id,
+        userId: actor.id,
+        date: now,
+        hour: now,
+        text: line.status + ' -> ' + status + ' / ' + line.unit + ' base units',
+      });
+      line.status = status;
+      return manager.save(line);
     });
   }
 
   async remove(id: string) {
-    // Fetch the sale item along with associated item
-    const saleItem = await this.saleItemRepository.findOne({
-      where: { id },
-      relations: ['item'],
+    return this.saleItemRepository.manager.transaction(async (manager) => {
+      const line = await manager.findOne(SaleItems, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!line) throw new NotFoundException('Request line not found');
+      if (line.status !== 'Requested')
+        throw new ConflictException(
+          'Processed stock requests cannot be deleted',
+        );
+      return manager.remove(line);
     });
-
-    if (!saleItem) {
-      throw new NotFoundException(`Sale Item with ID ${id} not found`);
-    }
-
-    // Fetch the related item
-    const relatedItem = saleItem.item;
-
-    if (!relatedItem) {
-      throw new NotFoundException(`Related item not found for Sale Item with ID ${id}`);
-    }
-
-    // Calculate the new quantity
-    const newQuantity = relatedItem.quantity - saleItem.quantity;
-
-    // Ensure that quantity cannot drop below zero
-    if (newQuantity < 0) {
-      throw new ConflictException(`Quantity cannot drop below zero for Sale Item with ID ${id}`);
-    }
-
-    // Update the related item with the new quantity
-    await this.itemRepository.update(relatedItem.id, { quantity: newQuantity });
-
-    // Delete the sale item
-    const deletedSaleItem = await this.saleItemRepository.remove(saleItem);
-
-    return deletedSaleItem;
   }
-
-  // private async scheduleStatusChange(id: string, delay: number) {
-  //   setTimeout(async () => {
-  //     const saleItem = await this.saleItemRepository.findOne({
-  //       where: { id },
-  //       select: ['status'],
-  //     });
-
-  //     if (saleItem?.status === 'Stocked-out') {
-  //       await this.saleItemRepository.update(id, { status: 'Sent' });
-  //     }
-  //   }, delay);
-  // }
 }

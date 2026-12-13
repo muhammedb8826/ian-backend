@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { SaleItems } from '../entities/sale-item.entity';
+import { requestFields } from '../sale-items/request-fields';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateSaleDto } from './dto/create-sale.dto';
@@ -11,78 +17,35 @@ export class SalesService {
   constructor(
     @InjectRepository(Sale)
     private readonly saleRepository: Repository<Sale>,
-    @InjectRepository(Item)
-    private readonly itemRepository: Repository<Item>,
   ) {}
 
-  async create(createSaleDto: CreateSaleDto) {
-    const { saleItems, ...saleData } = createSaleDto;
-
-    try {
-      // Fetch the relevant items from the database
-      for (const item of saleItems) {
-        const relatedItem = await this.itemRepository.findOne({
-          where: { id: item.itemId },
-          select: ['quantity', 'name'],
-        });
-
-        if (!relatedItem) {
-          throw new NotFoundException(`Item with ID ${item.itemId} not found.`);
-        }
-
-        if (item.status === 'Requested' && relatedItem.quantity < item.unit) {
-          throw new ConflictException(`Requested quantity is more than available quantity for item "${relatedItem.name}"`);
-        }
-      }
-
-      // Create the sale first
-      const sale = this.saleRepository.create({
-        series: saleData.series,
-        operatorId: saleData.operatorId,
-        status: saleData.status,
-        orderDate: new Date(saleData.orderDate),
-        totalQuantity: parseFloat(saleData.totalQuantity.toString()),
-        note: saleData.note,
+  async create(dto: CreateSaleDto) {
+    if (!Array.isArray(dto.saleItems) || !dto.saleItems.length)
+      throw new ConflictException('At least one request line is required');
+    return this.saleRepository.manager.transaction(async (manager) => {
+      const sale = await manager.save(Sale, {
+        series: dto.series,
+        operatorId: dto.operatorId,
+        status: 'Requested',
+        orderDate: new Date(dto.orderDate),
+        totalQuantity: Number(dto.totalQuantity),
+        note: dto.note,
       });
-
-      const savedSale = await this.saleRepository.save(sale);
-
-      // Create sale items separately
-      const saleItemsToCreate = saleItems.map(item => ({
-        saleId: savedSale.id,
-        itemId: item.itemId,
-        uomId: item.uomId,
-        quantity: item.quantity,
-        description: item.description,
-        status: item.status,
-        unit: parseFloat(item.unit.toString()),
-        baseUomId: item.baseUomId,
-      }));
-
-      // Insert sale items
-      await this.saleRepository
-        .createQueryBuilder()
-        .insert()
-        .into('sale_items')
-        .values(saleItemsToCreate)
-        .execute();
-
-      // Return the complete sale with items
-      return await this.saleRepository.findOne({
-        where: { id: savedSale.id },
+      const lines = dto.saleItems.map((line) => requestFields(line, sale.id));
+      for (const line of lines) {
+        const item = await manager.findOneBy(Item, { id: line.itemId });
+        if (!item) throw new NotFoundException('Requested item not found');
+        if (item.quantity < line.unit)
+          throw new ConflictException(
+            'Requested quantity exceeds available stock',
+          );
+      }
+      await manager.insert(SaleItems, lines);
+      return manager.findOne(Sale, {
+        where: { id: sale.id },
         relations: ['saleItems', 'operator'],
       });
-    } catch (error) {
-      console.error("Error creating sale:", error);
-
-      // Re-throw the ConflictException as is
-      if (error instanceof ConflictException || error instanceof NotFoundException) {
-        throw error;
-      }
-
-      // For any other unexpected errors, rethrow the original error
-      throw new ConflictException(`An unexpected error occurred: ${error.message}`);
-    }
+    });
   }
 
   async findAll(
@@ -122,7 +85,10 @@ export class SalesService {
       });
     }
 
-    if (filters?.status?.trim() && filters.status.trim().toLowerCase() !== 'all') {
+    if (
+      filters?.status?.trim() &&
+      filters.status.trim().toLowerCase() !== 'all'
+    ) {
       queryBuilder.andWhere('sale.status = :status', {
         status: filters.status.trim(),
       });
@@ -149,114 +115,52 @@ export class SalesService {
     });
   }
 
-  async update(id: string, updateSaleDto: UpdateSaleDto) {
-    const { saleItems, ...saleData } = updateSaleDto;
-
-    // Fetch the existing sale and its items
-    const existingSale = await this.saleRepository.findOne({
-      where: { id },
-      relations: ['saleItems'],
-    });
-
-    if (!existingSale) {
-      throw new NotFoundException(`Sale with ID ${id} not found`);
-    }
-
-    // Extract existing item IDs for comparison
-    const existingItemIds = existingSale.saleItems.map(item => item.id);
-    const newItemIds = updateSaleDto.saleItems.map(item => item.id);
-
-    // Determine which items need to be deleted (those not in the new items list)
-    const itemsToDelete = existingItemIds.filter(id => !newItemIds.includes(id));
-
-    try {
-      // Validate each sale item
-      for (const item of saleItems) {
-        const relatedItem = await this.itemRepository.findOne({
-          where: { id: item.itemId },
-          select: ['quantity', 'name'],
-        });
-
-        if (!relatedItem) {
-          throw new NotFoundException(`Item with ID ${item.itemId} not found.`);
+  async update(id: string, dto: UpdateSaleDto) {
+    return this.saleRepository.manager.transaction(async (manager) => {
+      const lock = { mode: 'pessimistic_write' as const };
+      const sale = await manager.findOne(Sale, { where: { id }, lock });
+      if (!sale) throw new NotFoundException('Store request not found');
+      const existing = await manager
+        .createQueryBuilder(SaleItems, 'line')
+        .where('line.saleId = :id', { id })
+        .setLock('pessimistic_write')
+        .getMany();
+      if (!Array.isArray(dto.saleItems))
+        throw new ConflictException('Supply the request lines');
+      const pending = new Map(existing.map((line) => [line.id, line]));
+      for (const line of dto.saleItems) {
+        const fields = requestFields(line, id);
+        if (line.id) {
+          const saved = pending.get(line.id);
+          if (!saved || saved.status !== 'Requested')
+            throw new ConflictException(
+              'Only pending lines on this request can be edited',
+            );
+          pending.delete(line.id);
         }
-
-        if (item.status === 'Requested' && relatedItem.quantity < item.unit) {
-          throw new ConflictException(`Requested quantity is more than available quantity for item "${relatedItem.name}"`);
-        }
+        const item = await manager.findOneByOrFail(Item, { id: line.itemId });
+        if (item.quantity < fields.unit)
+          throw new ConflictException(
+            'Requested quantity exceeds available stock',
+          );
+        if (line.id) await manager.update(SaleItems, line.id, fields);
+        else await manager.insert(SaleItems, fields);
       }
-
-      // Delete items that are no longer present in the update request
-      if (itemsToDelete.length > 0) {
-        await this.saleRepository
-          .createQueryBuilder()
-          .delete()
-          .from('sale_items')
-          .where('id IN (:...ids)', { ids: itemsToDelete })
-          .execute();
+      for (const line of pending.values()) {
+        if (line.status !== 'Requested')
+          throw new ConflictException('Processed lines cannot be removed');
+        await manager.remove(line);
       }
-
-      // Update the sale data
-      await this.saleRepository.update(id, {
-        ...saleData,
-        orderDate: saleData.orderDate ? new Date(saleData.orderDate) : undefined,
-        totalQuantity: saleData.totalQuantity ? parseFloat(saleData.totalQuantity.toString()) : undefined,
-      });
-
-      // Update or create sale items
-      for (const item of updateSaleDto.saleItems) {
-        if (item.id) {
-          // Update existing item
-          await this.saleRepository
-            .createQueryBuilder()
-            .update('sale_items')
-            .set({
-              itemId: item.itemId,
-              uomId: item.uomId,
-              quantity: item.quantity,
-              description: item.description,
-              status: item.status,
-              baseUomId: item.baseUomId,
-              unit: parseFloat(item.unit.toString()),
-            })
-            .where('id = :id', { id: item.id })
-            .execute();
-        } else {
-          // Create new item
-          await this.saleRepository
-            .createQueryBuilder()
-            .insert()
-            .into('sale_items')
-            .values({
-              saleId: id,
-              itemId: item.itemId,
-              uomId: item.uomId,
-              quantity: item.quantity,
-              description: item.description,
-              status: item.status,
-              baseUomId: item.baseUomId,
-              unit: parseFloat(item.unit.toString()),
-            })
-            .execute();
-        }
-      }
-
-      // Return the updated sale
-      return await this.saleRepository.findOne({
+      sale.note = dto.note ?? sale.note;
+      sale.totalQuantity = dto.totalQuantity ?? sale.totalQuantity;
+      sale.series = dto.series ?? sale.series;
+      if (dto.orderDate) sale.orderDate = new Date(dto.orderDate);
+      await manager.save(sale);
+      return manager.findOne(Sale, {
         where: { id },
         relations: ['saleItems', 'operator'],
       });
-    } catch (error) {
-      console.error("Error updating sale:", error);
-
-      // Re-throw the ConflictException as is
-      if (error instanceof ConflictException || error instanceof NotFoundException) {
-        throw error;
-      }
-
-      // For any other unexpected errors, rethrow the original error
-      throw new ConflictException(`An unexpected error occurred: ${error.message}`);
-    }
+    });
   }
 
   async remove(id: string) {

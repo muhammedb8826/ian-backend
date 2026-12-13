@@ -1,0 +1,423 @@
+﻿// Run via node -r ts-node/register/transpile-only -r tsconfig-paths/register scripts/e2e-order-actors.js
+// Requires a disposable local MySQL instance on 33794. Only uses a fresh random schema.
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const database = 'actor_test_' + randomUUID().replaceAll('-', '');
+Object.assign(process.env, {
+  DB_HOST: '127.0.0.1',
+  DB_PORT: '33794',
+  DB_USERNAME: 'root',
+  DB_PASSWORD: '',
+  DB_DATABASE: database,
+  DB_LOGGING: 'false',
+});
+const { DataSource } = require('typeorm');
+const { AppModule } = require('../src/app.module');
+const { NestFactory } = require('@nestjs/core');
+const { ValidationPipe } = require('@nestjs/common');
+const {
+  PERMISSION_CATALOG,
+  DEFAULT_ROLE_PERMISSIONS,
+} = require('../src/rbac/permission-catalog');
+const http = require('supertest');
+async function run() {
+  const conn = await require('mysql2/promise').createConnection({
+    host: '127.0.0.1',
+    port: 33794,
+    user: 'root',
+  });
+  await conn.query('CREATE DATABASE ' + database);
+  let app;
+  try {
+    app = await NestFactory.create(AppModule, {
+      logger: false,
+      abortOnError: false,
+    });
+    const db = app.get(DataSource);
+    assert.equal(db.options.database, database);
+    assert.equal(db.options.port, 33794);
+    await db.synchronize();
+    app.useGlobalPipes(new ValidationPipe());
+    await app.init();
+    const repo = (t) => db.getRepository(t);
+    async function add(t, fields = {}) {
+      const row = { id: randomUUID(), ...fields };
+      for (const c of repo(t).metadata.columns) {
+        if (
+          c.isNullable ||
+          c.default !== undefined ||
+          c.isGenerated ||
+          c.isCreateDate ||
+          c.isUpdateDate ||
+          c.propertyName in row
+        )
+          continue;
+        row[c.propertyName] =
+          c.enum?.[0] ??
+          (c.type === String || c.type === 'varchar' ? 'Test' : 1);
+      }
+      await repo(t).insert(row);
+      return row.id;
+    }
+    const tokens = {},
+      ids = {};
+    async function call(role, method, path, body, deny = false) {
+      const req = http(app.getHttpServer())[method]('/' + path);
+      if (tokens[role]) req.set('Authorization', 'Bearer ' + tokens[role]);
+      const res = await req.send(body);
+      const ok = deny
+        ? [400, 403, 409].includes(res.status)
+        : res.status >= 200 && res.status < 300;
+      console.log(
+        ok ? 'PASS' : 'FAIL',
+        role,
+        path.replace(/[0-9a-f-]{36}/g, 'id'),
+        res.status,
+        deny ? res.body.message : '',
+      );
+      if (!ok)
+        throw Error(
+          deny ? 'Expected rejection' : JSON.stringify(res.body).slice(0, 400),
+        );
+      return res.body;
+    }
+    const perms = {};
+    for (const p of PERMISSION_CATALOG)
+      perms[p.code] = await add('rbac_permission', p);
+    const password = randomUUID(),
+      hash = await require('bcrypt').hash(password, 4);
+    const R = 'RECEPTION',
+      S = 'SUPERVISOR',
+      F = 'FINANCE',
+      D = 'GRAPHIC_DESIGNER',
+      O = 'OPERATOR',
+      W = 'STORE_REPRESENTATIVE',
+      A = 'ADMIN';
+    for (const roles of [R, S, F, D, O, W, A]) {
+      const roleId = await add('rbac_role', {
+        code: roles,
+        name: roles,
+        isActive: true,
+      });
+      const codes =
+        roles === A ? Object.keys(perms) : DEFAULT_ROLE_PERMISSIONS[roles];
+      await repo('rbac_role_permission').insert(
+        [...new Set(codes)].map((code) => ({
+          id: randomUUID(),
+          roleId,
+          permissionId: perms[code],
+        })),
+      );
+      const email = roles.toLowerCase() + '@example.com';
+      ids[roles] = await add('user', {
+        roleId,
+        roles,
+        email,
+        password: hash,
+        is_active: true,
+        phone: '090000000' + Object.keys(ids).length,
+      });
+      tokens[roles] = (
+        await call(roles, 'post', 'signin', { email, password })
+      ).tokens.accessToken;
+    }
+    const customerId = await add('customers', {
+      customerType: 'walk_in',
+      fullName: 'Test Customer',
+      phone: '0911111111',
+    });
+    const machineId = await add('machine'),
+      unitCategoryId = await add('unit_category'),
+      uomId = await add('uom', { unitCategoryId, baseUnit: true });
+    const itemId = await add('items', {
+      machineId,
+      unitCategoryId,
+      defaultUomId: uomId,
+      purchaseUomId: uomId,
+      quantity: 100,
+    });
+    const serviceId = await add('services', { machineId, itemId });
+    const pricingId = await add('pricing', {
+      serviceId,
+      itemId,
+      baseUomId: uomId,
+      sellingPrice: 100,
+    });
+    const date = new Date().toISOString().slice(0, 10),
+      later = new Date(Date.now() + 86400000 * 5).toISOString().slice(0, 10);
+    const line = {
+      itemId,
+      serviceId,
+      pricingId,
+      uomId,
+      baseUomId: uomId,
+      quantity: 2,
+      unit: 2,
+      unitPrice: 100,
+      listUnitPrice: 100,
+      totalAmount: 200,
+      level: 1,
+      description: 'Print',
+      isDiscounted: false,
+      discount: 0,
+    };
+    for (const [creditTerm, advance] of [
+      ['advance_30', 69],
+      ['advance_50', 115],
+      ['full_payment', 230],
+      ['full_credit', 0],
+    ]) {
+      console.log('SCENARIO', creditTerm);
+      const pi = await call(R, 'post', 'proforma-invoices', {
+        customerId,
+        series: 'PF-' + creditTerm,
+        creditTerm,
+        issueDate: date,
+        validUntil: later,
+        deliveryDate: later,
+        orderSource: 'Test',
+        totalAmount: 200,
+        tax: 30,
+        grandTotal: 230,
+        totalQuantity: 2,
+        items: [line],
+      });
+      const path = 'proforma-invoices/' + pi.id + '/';
+      await call(R, 'post', path + 'accept', {}, true);
+      await call(R, 'post', path + 'approve', {}, true);
+      await call(S, 'post', path + 'approve', {});
+      await call(R, 'post', path + 'send', {});
+      await call(R, 'post', path + 'accept', {});
+      const { order } = await call(R, 'post', path + 'convert-to-order', {});
+      assert.equal(order.series, pi.series);
+      await call(R, 'post', path + 'convert-to-order', {}, true);
+      const job = 'orders/' + order.id,
+        item = 'order-items/' + order.orderItems[0].id;
+      const state = async () => {
+        const o = await call(F, 'get', job);
+        console.log(o.nextDepartment);
+        return o;
+      };
+      const design = { orderId: order.id, status: 'Edited' };
+      await call(D, 'patch', item, design, true);
+      const finance = {
+        sign: true,
+        customerId,
+        creditTerm,
+        grandTotal: 230,
+        transactions: [],
+      };
+      const sign = (deny = false) =>
+        call(F, 'patch', job + '/finance', finance, deny);
+      await call(R, 'patch', job + '/finance', finance, true);
+      await call(
+        F,
+        'patch',
+        job + '/finance',
+        { ...finance, customerId: randomUUID() },
+        true,
+      );
+      const receipt = (amount) => ({
+        amount,
+        status: 'Paid',
+        paymentMethod: 'cash',
+        date,
+        reference: 'receipt-' + amount,
+      });
+      if (advance) {
+        finance.transactions = [{ ...receipt(advance), status: 'Pending' }];
+        await sign(true);
+        finance.transactions = [receipt(advance - 0.01)];
+        await sign(true);
+      }
+      finance.transactions = advance ? [receipt(advance)] : [];
+      await sign();
+      finance.transactions = (await state()).paymentTerm[0].transactions;
+      await sign(true);
+      await call(D, 'patch', item, design);
+      await call(S, 'patch', item, { ...design, status: 'Approved' });
+      const print = (deny = false) =>
+        call(O, 'post', item + '/record-print', { mode: 'ALL' }, deny);
+      if (creditTerm === 'advance_30') await print(true);
+      if (creditTerm === 'advance_30')
+        await call(A, 'post', 'user-machine', {
+          machineId: [machineId],
+          userId: ids[O],
+        });
+      await print(true);
+      const stock = async () =>
+        Number((await repo('items').findOneByOrFail({ id: itemId })).quantity);
+      const initial = await stock();
+      const request = { ...line, status: 'Requested' };
+      const sale = await call(O, 'post', 'sales', {
+        series: 'ISSUE-' + creditTerm,
+        operatorId: ids[O],
+        status: 'Requested',
+        orderDate: date,
+        totalQuantity: 2,
+        note: order.series,
+        saleItems: [request],
+      });
+      assert.equal(await stock(), initial);
+      const issue = 'sale-items/' + sale.saleItems[0].id;
+      await call(W, 'patch', issue, { ...request, status: 'Stocked-out' });
+      assert.equal(await stock(), initial - 2);
+      await print();
+      await sign(true);
+      const qc = () =>
+        call(S, 'post', item + '/record-quality-control', {
+          additionalQuantity: 1,
+        });
+      await qc();
+      await sign(true);
+      await qc();
+      assert.equal((await state()).nextDepartment, 'Finance (Gate 2)');
+      const deliver = (role, deny) =>
+        call(
+          role,
+          'post',
+          item + '/record-delivery',
+          { additionalQuantity: 2 },
+          deny,
+        );
+      await deliver(S, true);
+      if (advance > 0 && advance < 230) {
+        await sign(true);
+        finance.transactions.push(receipt(230 - advance));
+      }
+      await sign();
+      finance.transactions = (await state()).paymentTerm[0].transactions;
+      await sign(true);
+      await deliver(O, true);
+      await deliver(S, false);
+      const final = await state();
+      assert.equal(final.status, 'Delivered');
+      assert.equal(final.handoff.confirmed, true);
+      assert.equal(
+        Number(final.paymentTerm[0].remainingAmount),
+        advance ? 0 : 230,
+      );
+      assert.equal(await stock(), initial - 2);
+      console.log(
+        'Delivered',
+        creditTerm,
+        final.handoff.history.map((e) => e.role).join(','),
+      );
+      if (creditTerm === 'full_credit') {
+        const probe = await call(O, 'post', 'sales', {
+          series: 'SEPARATION',
+          operatorId: ids[O],
+          status: 'Requested',
+          orderDate: date,
+          totalQuantity: 2,
+          note: 'separation test',
+          saleItems: [request],
+        });
+        const url = 'sale-items/' + probe.saleItems[0].id;
+        const attempt = async (role) =>
+          http(app.getHttpServer())
+            .patch('/' + url)
+            .set('Authorization', 'Bearer ' + tokens[role])
+            .send({ ...request, status: 'Stocked-out' });
+        const start = await stock();
+        await call(
+          O,
+          'post',
+          'operator-stocks',
+          { itemId, quantity: 50 },
+          true,
+        );
+        const self = await attempt(O);
+        console.log('Operator self-issue', self.status, start, await stock());
+        assert.equal(self.status, 403);
+        assert.equal(await stock(), start);
+        const operatorBalance = async () =>
+          Number(
+            (
+              await repo('operator_stock').findOneByOrFail({
+                itemId,
+                status: 'Active',
+              })
+            ).quantity,
+          );
+        const prior = await operatorBalance();
+        await call(A, 'patch', url, { ...request, status: 'Approved' });
+        const race = await Promise.all([attempt(W), attempt(W)]);
+        assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+        assert.equal(await stock(), start - 2);
+        assert.equal(await operatorBalance(), prior + 2);
+        const notes = await repo('sales_item_note').findBy({
+          saleItemId: probe.saleItems[0].id,
+          userId: ids[W],
+        });
+        assert.equal(notes.length, 1);
+        await call(
+          O,
+          'patch',
+          'sales/' + probe.id,
+          { saleItems: [{ ...request, id: probe.saleItems[0].id }] },
+          true,
+        );
+        await call(O, 'delete', url, undefined, true);
+        await call(O, 'patch', url, { ...request, status: 'Cancelled' }, true);
+        assert.equal(await stock(), start - 2);
+        await call(W, 'patch', url, { ...request, status: 'Cancelled' });
+        await call(W, 'patch', url, { ...request, status: 'Cancelled' }, true);
+        assert.equal(await stock(), start);
+        assert.equal(await operatorBalance(), prior);
+        console.log(
+          'PASS concurrent issue, request edits, audit and single reversal',
+        );
+        const pending = await call(O, 'post', 'sales', {
+          series: 'DELETE',
+          operatorId: ids[O],
+          status: 'Requested',
+          orderDate: date,
+          totalQuantity: 2,
+          saleItems: [request],
+        });
+        await call(O, 'delete', 'sale-items/' + pending.saleItems[0].id);
+        assert.equal(await stock(), start);
+        const retry = await call(O, 'post', 'sales', {
+          series: 'RETRY',
+          operatorId: ids[O],
+          status: 'Requested',
+          orderDate: date,
+          totalQuantity: 2,
+          note: 'repeat test',
+          saleItems: [request],
+        });
+        const retryUrl = 'sale-items/' + retry.saleItems[0].id;
+        await call(W, 'patch', retryUrl, { ...request, status: 'Stocked-out' });
+        const before = await stock();
+        const duplicate = await http(app.getHttpServer())
+          .patch('/' + retryUrl)
+          .set('Authorization', 'Bearer ' + tokens[W])
+          .send({ ...request, status: 'Stocked-out' });
+        assert.equal(duplicate.status, 409);
+        console.log(
+          'Repeat store issue',
+          duplicate.status,
+          before,
+          await stock(),
+        );
+        assert.deepEqual(
+          {
+            operatorBlocked: self.status === 403,
+            repeatDeduction: before - (await stock()),
+          },
+          { operatorBlocked: true, repeatDeduction: 0 },
+          'Stock issue controls',
+        );
+      }
+    }
+  } finally {
+    if (app) await app.close();
+    await conn.query('DROP DATABASE ' + database);
+    await conn.end();
+  }
+}
+run().catch((e) => {
+  console.error(e.stack);
+  process.exitCode = 1;
+});

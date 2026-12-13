@@ -8,6 +8,7 @@ import { RequirePermissions } from '../decorators';
 export class OperatorStockController {
   constructor(private readonly operatorStockService: OperatorStockService) {}
 
+  @RequirePermissions('jobs.issue')
   @Post()
   create(@Body() createOperatorStockDto: CreateOperatorStockDto) {
     return this.operatorStockService.create(createOperatorStockDto);
@@ -25,11 +26,13 @@ export class OperatorStockController {
     return this.operatorStockService.findOne(id);
   }
 
+  @RequirePermissions('jobs.issue')
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateOperatorStockDto: UpdateOperatorStockDto) {
     return this.operatorStockService.update(id, updateOperatorStockDto);
   }
 
+  @RequirePermissions('jobs.issue')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.operatorStockService.remove(id);
