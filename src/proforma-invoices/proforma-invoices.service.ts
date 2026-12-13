@@ -1,3 +1,4 @@
+import { proformaPeriod } from './proforma-period';
 import {
   BadRequestException,
   Injectable,
@@ -78,43 +79,6 @@ export class ProformaInvoicesService {
       throw new BadRequestException(
         `Proforma in status "${proforma.status}" cannot be edited. Reopen it to Draft first.`,
       );
-    }
-  }
-
-  /** Calendar-day compare (ignores time-of-day / TZ hour skew). */
-  private dayStamp(value: Date | string): number {
-    const d = value instanceof Date ? value : new Date(value);
-    if (!Number.isFinite(d.getTime())) {
-      throw new BadRequestException('Enter a valid date');
-    }
-    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  }
-
-  private validateScheduleDates(input: {
-    issueDate?: Date | string | null;
-    deliveryDate?: Date | string | null;
-    validUntil?: Date | string | null;
-  }) {
-    if (input.issueDate == null || input.issueDate === '') {
-      throw new BadRequestException('Issue date is required');
-    }
-    if (input.deliveryDate == null || input.deliveryDate === '') {
-      throw new BadRequestException('Delivery date is required');
-    }
-    const issue = this.dayStamp(input.issueDate);
-    const delivery = this.dayStamp(input.deliveryDate);
-    if (delivery < issue) {
-      throw new BadRequestException(
-        'Delivery date cannot be earlier than the issue date',
-      );
-    }
-    if (input.validUntil != null && input.validUntil !== '') {
-      const until = this.dayStamp(input.validUntil);
-      if (until < issue) {
-        throw new BadRequestException(
-          'Valid until cannot be earlier than the issue date',
-        );
-      }
     }
   }
 
@@ -299,11 +263,7 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Series is required');
     }
     this.validateItems(dto.items);
-    this.validateScheduleDates({
-      issueDate: dto.issueDate,
-      deliveryDate: dto.deliveryDate,
-      validUntil: dto.validUntil,
-    });
+    const period = proformaPeriod(dto.issueDate, dto.validUntil);
 
     const customer = await this.customerRepository.findOne({
       where: { id: dto.customerId },
@@ -326,16 +286,13 @@ export class ProformaInvoicesService {
         customerId: dto.customerId,
         // Supervisor gate: always start PendingApproval (ignore client Draft)
         status: 'PendingApproval',
-        issueDate: new Date(dto.issueDate),
-        validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
-        deliveryDate: new Date(dto.deliveryDate),
+        ...period,
         orderSource: dto.orderSource || 'Proforma',
         totalAmount: parseFloat((dto.totalAmount || 0).toString()),
         tax: parseFloat((dto.tax || 0).toString()),
         grandTotal: parseFloat((dto.grandTotal || 0).toString()),
         totalQuantity: parseFloat((dto.totalQuantity || 0).toString()),
         internalNote: dto.internalNote || '',
-        fileNames: dto.fileNames || [],
         salesPartnersId: dto.salesPartnersId || dto.salesPartner?.id || null,
         pricesLocked: false,
         pricesLockedAt: null,
@@ -407,21 +364,11 @@ export class ProformaInvoicesService {
       this.validateItems(dto.items);
     }
 
-    const nextIssue = dto.issueDate ? new Date(dto.issueDate) : existing.issueDate;
-    const nextDelivery = dto.deliveryDate
-      ? new Date(dto.deliveryDate)
-      : existing.deliveryDate;
-    const nextValidUntil =
-      dto.validUntil != null
-        ? dto.validUntil
-          ? new Date(dto.validUntil)
-          : null
-        : existing.validUntil;
-    this.validateScheduleDates({
-      issueDate: nextIssue,
-      deliveryDate: nextDelivery,
-      validUntil: nextValidUntil,
-    });
+    const period = proformaPeriod(
+      dto.issueDate ?? existing.issueDate,
+      dto.validUntil ?? existing.validUntil,
+      existing.issueDate,
+    );
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -430,9 +377,7 @@ export class ProformaInvoicesService {
     try {
       existing.series = dto.series ?? existing.series;
       existing.customerId = dto.customerId ?? existing.customerId;
-      existing.issueDate = nextIssue;
-      existing.validUntil = nextValidUntil;
-      existing.deliveryDate = nextDelivery;
+      Object.assign(existing, period);
       existing.orderSource = dto.orderSource ?? existing.orderSource;
       existing.totalAmount =
         dto.totalAmount != null
@@ -449,7 +394,6 @@ export class ProformaInvoicesService {
           ? parseFloat(dto.totalQuantity.toString())
           : existing.totalQuantity;
       existing.internalNote = dto.internalNote ?? existing.internalNote;
-      existing.fileNames = dto.fileNames ?? existing.fileNames;
       existing.salesPartnersId =
         dto.salesPartnersId ||
         dto.salesPartner?.id ||
@@ -734,7 +678,7 @@ export class ProformaInvoicesService {
       status: 'Pending',
       orderDate: new Date(),
       orderSource: proforma.orderSource || 'Proforma',
-      deliveryDate: proforma.deliveryDate || new Date(),
+      deliveryDate: new Date(),
       totalAmount: headerTotal,
       tax: headerTax,
       grandTotal: headerGrand,

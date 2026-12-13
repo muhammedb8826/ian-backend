@@ -39,3 +39,5 @@ export * from './permission.entity';
 export * from './app-role.entity';
 export * from './role-permission.entity';
 export * from './payment-method.entity';
+
+export * from './operator-day.entity';

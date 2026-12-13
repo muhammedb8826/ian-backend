@@ -126,6 +126,11 @@ async function run() {
     const migration = new ReceptionDelivery1791000000000();
     const runner = db.createQueryRunner();
     try {
+      const {
+        OperationsReports1793000000000,
+      } = require('../src/migrations/1793000000000-OperationsReports');
+      const operationsMigration = new OperationsReports1793000000000();
+      await operationsMigration.up(runner);
       const deliveryRoles = async () =>
         (
           await runner.query(
@@ -168,8 +173,12 @@ async function run() {
       baseUomId: uomId,
       sellingPrice: 100,
     });
-    const date = new Date().toISOString().slice(0, 10),
-      later = new Date(Date.now() + 86400000 * 5).toISOString().slice(0, 10);
+    const date = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Africa/Nairobi',
+      }).format(new Date()),
+      later = new Date(Date.parse(date) + 86400000 * 5)
+        .toISOString()
+        .slice(0, 10);
     const line = {
       itemId,
       serviceId,
@@ -193,20 +202,49 @@ async function run() {
       ['full_credit', 0],
     ]) {
       console.log('SCENARIO', creditTerm);
-      const pi = await call(R, 'post', 'proforma-invoices', {
+      const quote = {
         customerId,
         series: 'PF-' + creditTerm,
         creditTerm,
         issueDate: date,
         validUntil: later,
-        deliveryDate: later,
         orderSource: 'Test',
         totalAmount: 200,
         tax: 30,
         grandTotal: 230,
         totalQuantity: 2,
         items: [line],
-      });
+      };
+      if (creditTerm === 'advance_30') {
+        await call(
+          R,
+          'post',
+          'proforma-invoices',
+          { ...quote, issueDate: '2001-01-01' },
+          true,
+        );
+        await call(
+          R,
+          'post',
+          'proforma-invoices',
+          { ...quote, issueDate: later, validUntil: date },
+          true,
+        );
+        await call(
+          R,
+          'post',
+          'proforma-invoices',
+          { ...quote, validUntil: undefined },
+          true,
+        );
+      }
+      const pi = await call(R, 'post', 'proforma-invoices', quote);
+      assert.equal(pi.deliveryDate ?? null, null);
+      assert.equal(pi.fileNames?.length ?? 0, 0);
+      assert.equal(
+        (Date.parse(pi.validUntil) - Date.parse(pi.issueDate)) / 86400000,
+        5,
+      );
       const path = 'proforma-invoices/' + pi.id + '/';
       await call(R, 'post', path + 'accept', {}, true);
       await call(R, 'post', path + 'approve', {}, true);
@@ -298,6 +336,26 @@ async function run() {
       assert.equal(await stock(), initial - 2);
       await call(R, 'post', item + '/record-print', { mode: 'ALL' }, true);
       await print();
+      const daily = 'reports/operator-day?day=' + date;
+      await call(F, 'get', daily, undefined, true);
+      const activity = await call(O, 'get', daily);
+      assert.ok(
+        activity.events.some(
+          (e) =>
+            e.orderId === order.id &&
+            e.actorId === ids[O] &&
+            e.quantity === 2 &&
+            e.machine,
+        ),
+      );
+      await call(O, 'put', 'reports/operator-day', {
+        day: date,
+        summary: 'Printed ' + order.series,
+        blockers: 'None',
+      });
+      const shifts = await call(S, 'get', daily);
+      assert.equal(shifts.reports.length, 1);
+      assert.equal(shifts.reports[0].summary, 'Printed ' + order.series);
       await call(
         R,
         'post',
@@ -323,6 +381,10 @@ async function run() {
           deny,
         );
       await deliver(R, true);
+      assert.equal(
+        (await call(R, 'get', 'reports/delivery-notes/' + order.id)).length,
+        0,
+      );
       if (advance > 0 && advance < 230) {
         await sign(true);
         finance.transactions.push(receipt(230 - advance));
@@ -337,7 +399,31 @@ async function run() {
       await deliver(D, true);
       await deliver(W, true);
       assert.equal((await state()).nextDepartment, 'Reception (Delivery)');
-      await deliver(R, false);
+      const notes = 'reports/delivery-notes/' + order.id;
+      assert.equal((await call(R, 'get', notes)).length, 0);
+      await call(O, 'get', notes, undefined, true);
+      const partial = await call(R, 'post', item + '/record-delivery', {
+        additionalQuantity: 1,
+      });
+      const first = (await call(R, 'get', notes))[0];
+      assert.equal(first.id, partial.deliveryEventId);
+      assert.equal(first.remaining, 1);
+      assert.equal(first.quantity, 1);
+      const last = await call(R, 'post', item + '/record-delivery', {
+        additionalQuantity: 1,
+      });
+      const issued = await call(S, 'get', notes);
+      assert.equal(issued.length, 2);
+      assert.equal(
+        issued.find((note) => note.id === last.deliveryEventId).remaining,
+        0,
+      );
+      assert.deepEqual(
+        issued.find((note) => note.id === partial.deliveryEventId),
+        first,
+      );
+      await deliver(R, true);
+      assert.equal((await call(R, 'get', notes)).length, 2);
       const final = await state();
       assert.equal(final.status, 'Delivered');
       assert.equal(final.handoff.history.at(-1).actor, ids[R]);
@@ -353,6 +439,15 @@ async function run() {
         final.handoff.history.map((e) => e.role).join(','),
       );
       if (creditTerm === 'full_credit') {
+        const report =
+          'reports/customer-financials?start=' + date + '&end=' + date;
+        await call(O, 'get', report, undefined, true);
+        const customer = (await call(F, 'get', report))[0];
+        assert.equal(customer.id, customerId);
+        assert.equal(customer.orders.length, 4);
+        assert.equal(customer.total, 920);
+        assert.equal(customer.balance, 230);
+        assert.equal(customer.credit, 230);
         const jobs = async (balance) =>
           (await call(F, 'get', 'payment-terms/credit/jobs?balance=' + balance))
             .jobs;
@@ -387,6 +482,9 @@ async function run() {
         assert.equal((await collect(180, 'cash')).balance, 0);
         assert.equal((await jobs('open')).length, 0);
         assert.equal((await jobs('settled'))[0].orderId, order.id);
+        const statement = (await call(F, 'get', report))[0];
+        assert.equal(statement.paid, 920);
+        assert.equal(statement.balance, 0);
         const settled = await state();
         assert.equal(settled.status, 'Delivered');
         assert.equal(settled.handoff.confirmed, true);

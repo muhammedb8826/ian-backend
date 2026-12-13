@@ -1,3 +1,4 @@
+import {OperationsController} from './operations.controller';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Order } from 'src/entities/order.entity';
@@ -7,7 +8,7 @@ import { ReportsService } from './reports.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Order, FixedCost])],
-  controllers: [ReportsController],
+  controllers: [ReportsController,OperationsController],
   providers: [ReportsService],
 })
 export class ReportsModule {}

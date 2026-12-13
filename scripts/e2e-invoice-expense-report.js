@@ -50,7 +50,7 @@ async function req(method, path, { token, body } = {}) {
 }
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Nairobi' }).format(new Date());
 }
 
 function pickFirst(list, label) {
@@ -117,7 +117,6 @@ function pickFirst(list, label) {
     status: 'Draft',
     issueDate: orderDate,
     validUntil: orderDate,
-    deliveryDate: orderDate,
     orderSource: 'E2E-Test',
     totalAmount: lineTotal,
     tax,

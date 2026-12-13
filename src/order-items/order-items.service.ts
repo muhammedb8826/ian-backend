@@ -1,5 +1,8 @@
 import {productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
-import {EntityManager} from 'typeorm';
+import {EntityManager, QueryRunner} from 'typeorm';
+import {User} from '../entities/user.entity';
+import {Customer} from '../entities/customer.entity';
+
 import { ForbiddenException, ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -73,19 +76,30 @@ export class OrderItemsService {
   }
 
   private async appendEvent(
-    queryRunner: any,
-    orderItemId: string,
-    type: OrderItemEventType,
-    quantity: number,
-    note?: string | null,
+    runner: QueryRunner, user: Staff, orderItemId: string,
+    type: OrderItemEventType, quantity: number, note?: string,
   ) {
     const event = this.orderItemEventRepository.create({
-      orderItemId,
-      type,
-      quantity,
-      note: note ?? null,
+      orderItemId, type, quantity, actorId:user.id, note:note??null, createdAt:new Date()
     });
-    await queryRunner.manager.save(OrderItemEvent, event);
+    const m=runner.manager;
+    if(type==='DELIVERY'){
+      const line=await m.findOneOrFail(OrderItems,{where:{id:orderItemId},relations:['order','item','service','nonStockService','uom']});
+      const customer=await m.findOneByOrFail(Customer,{id:line.order.customerId});
+      const actor=await m.findOneByOrFail(User,{id:user.id});
+      event.deliveryNote={
+        series:line.order.series, customer:customer.company||customer.fullName,
+        contact:customer.fullName,phone:customer.phone,
+        issuedBy:[actor.first_name,actor.last_name].filter(Boolean).join(' ')||actor.email,
+        item:line.item?.name||'',service:line.service?.name||line.nonStockService?.name||'',
+        description:line.description||'',unit:line.uom?.abbreviation||'',
+        ordered:line.quantity,remaining:Math.max(0,line.quantity-Number(line.quantityDelivered)-quantity)
+      };
+    }else if(type==='PRODUCTION'||type==='PRINT'){
+      const line=await m.findOneOrFail(OrderItems,{where:{id:orderItemId},relations:['item','item.machine']});
+      event.machineName=line.item?.machine?.name;
+    }
+    return m.save(event);
   }
 
   private resolveComponentLineTotal(component: {
@@ -376,7 +390,7 @@ export class OrderItemsService {
         });
       }
 
-      await this.appendEvent(queryRunner, orderItemId, 'PRODUCTION', additional);
+      await this.appendEvent(queryRunner, user, orderItemId, 'PRODUCTION', additional);
 
       const nextStatus = this.computeLineStatus({
         ...orderItem,
@@ -484,7 +498,7 @@ export class OrderItemsService {
         }
       }
 
-      await this.appendEvent(queryRunner, orderItemId, 'PRINT', additionalToProduce, dto.mode);
+      await this.appendEvent(queryRunner, user, orderItemId, 'PRINT', additionalToProduce, dto.mode);
 
       const nextStatus = this.computeLineStatus({
         ...orderItem,
@@ -542,7 +556,7 @@ export class OrderItemsService {
 
       const newQc = qc + additional;
 
-      await this.appendEvent(queryRunner, orderItemId, 'QUALITY_CONTROL', additional);
+      await this.appendEvent(queryRunner, user, orderItemId, 'QUALITY_CONTROL', additional);
 
       const nextStatus = this.computeLineStatus({
         ...orderItem,
@@ -612,7 +626,7 @@ export class OrderItemsService {
 
       const newDelivered = delivered + additional;
 
-      await this.appendEvent(queryRunner, orderItemId, 'DELIVERY', additional);
+      const receipt = await this.appendEvent(queryRunner, user, orderItemId, 'DELIVERY', additional);
 
       const nextStatus = this.computeLineStatus({
         ...orderItem,
@@ -627,10 +641,7 @@ export class OrderItemsService {
       record(order,user,action+' / '+orderItemId+' / quantity '+additional);await queryRunner.manager.save(order);
       await this.updateOrderStatus(orderItem.orderId,queryRunner);await queryRunner.commitTransaction();
 
-      return this.orderItemsRepository.findOne({
-        where: { id: orderItemId },
-        relations: ['order', 'item', 'service', 'nonStockService', 'pricing', 'uom', 'components', 'components.item', 'components.uom', 'events'],
-      });
+      return { ...orderItem, status:nextStatus, quantityDelivered:newDelivered, deliveryEventId:receipt.id };
     } catch (e) {
       await queryRunner.rollbackTransaction();
       throw e;
