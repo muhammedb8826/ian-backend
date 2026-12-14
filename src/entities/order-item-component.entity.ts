@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { Item } from './item.entity';
 import { OrderItems } from './order-item.entity';
@@ -17,7 +18,7 @@ export class OrderItemComponent {
   @Column()
   uomId: string;
 
-  @Column('float')
+  @Column({ ...measurement })
   quantity: number;
 
   @Column('float')

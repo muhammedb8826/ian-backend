@@ -134,6 +134,9 @@ async function run() {
       const {PaymentAccounts1794000000000}=require('../src/migrations/1794000000000-PaymentAccounts');
       const accountsMigration=new PaymentAccounts1794000000000();
       await accountsMigration.up(runner);
+      const {StockUnits1795000000000}=require('../src/migrations/1795000000000-StockUnits');
+      await runner.query('ALTER TABLE operator_stock MODIFY quantity INT NOT NULL');
+      await new StockUnits1795000000000().up(runner);
       await accountsMigration.down(runner);
       await accountsMigration.up(runner);
       const deliveryRoles = async () =>
@@ -200,6 +203,12 @@ async function run() {
       isDiscounted: false,
       discount: 0,
     };
+    if (process.argv.includes('--units')) {
+      return await require('./audit-units')({
+        db,repo,add,call,ids,customerId,machineId,unitCategoryId,uomId,itemId,
+        pricingId,line,date,later,R,S,F,D,O,W,A
+      });
+    }
     for (const [creditTerm, advance] of [
       ['advance_30', 69],
       ['advance_50', 115],

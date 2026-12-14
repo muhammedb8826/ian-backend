@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import {
   Column,
   CreateDateColumn,
@@ -31,7 +32,7 @@ export class OrderItemEvent {
   @Column({ type: 'varchar', length: 32 })
   type: OrderItemEventType;
 
-  @Column('float')
+  @Column({ ...measurement })
   quantity: number;
 
   /** Optional freeform note describing why/what was recorded. */

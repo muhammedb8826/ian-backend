@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -34,10 +35,10 @@ export class ProformaInvoiceItem {
   @Column({ default: false })
   isNonStockService: boolean;
 
-  @Column('float', { nullable: true })
+  @Column({ ...measurement, nullable: true })
   width: number;
 
-  @Column('float', { nullable: true })
+  @Column({ ...measurement, nullable: true })
   height: number;
 
   @Column('float', { nullable: true })
@@ -52,7 +53,7 @@ export class ProformaInvoiceItem {
   @Column()
   uomId: string;
 
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   quantity: number;
 
   /** Quoted / negotiated unit price (may override the price list). */
@@ -79,7 +80,7 @@ export class ProformaInvoiceItem {
   @Column()
   baseUomId: string;
 
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   unit: number;
 
   /** JSON snapshot of BOM/components at quote time (optional). */

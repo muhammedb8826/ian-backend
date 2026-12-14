@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { Item } from './item.entity';
 import { UOM } from './uom.entity';
@@ -10,7 +11,7 @@ export class OperatorStock {
   @Column()
   itemId: string;
 
-  @Column()
+  @Column({ ...measurement })
   quantity: number;
 
   @Column({ nullable: true })
@@ -31,7 +32,7 @@ export class OperatorStock {
   @Column()
   baseUomId: string;
 
-  @Column('float')
+  @Column({ ...measurement })
   unit: number;
 
   @ManyToOne(() => Item, item => item.operatorStock)

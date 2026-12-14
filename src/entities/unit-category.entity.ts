@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, OneToMany } from 'typeorm';
 import { UOM } from './uom.entity';
 import { Item } from './item.entity';
@@ -22,7 +23,7 @@ export class UnitCategory {
   @Column()
   constant: boolean;
 
-  @Column('float')
+  @Column({ ...measurement })
   constantValue: number;
 
   @OneToMany(() => UOM, uom => uom.unitCategory)

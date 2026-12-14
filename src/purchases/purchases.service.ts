@@ -1,3 +1,4 @@
+import { purchaseFields } from '../stock-conversion';
 import {addMovement,supplierCredit,validAmount} from '../payment-terms/account-ledger';
 import {businessDay} from '../reports/statement';
 import {requirePaymentMethod} from '../common/payment-method';
@@ -53,20 +54,17 @@ export class PurchasesService {
       const savedPurchase = await m.save(purchase);
 
       // Create purchase items
-      const purchaseItems = createPurchaseDto.purchaseItems.map(item => 
+      const purchaseItems = await Promise.all(createPurchaseDto.purchaseItems.map(async item =>
         this.purchaseItemRepository.create({
           purchaseId: savedPurchase.id,
           itemId: item.itemId,
           uomId: item.uomId,
-          baseUomId: item.baseUomId,
-          unit: parseFloat(item.unit.toString()),
-          quantity: item.quantity,
+          ...await purchaseFields(m,item),
           unitPrice: item.unitPrice,
           amount: item.amount,
           description: item.description,
-          status: item.status,
         })
-      );
+      ));
 
       await m.save(PurchaseItems,purchaseItems);
       if(!credit)await addMovement(m,purchase.paymentMethod,'Purchase',-amount,purchase.reference?.trim()||'PO-'+purchase.id,purchaserId,businessDay(purchase.orderDate),purchase.id);
@@ -186,66 +184,32 @@ export class PurchasesService {
     }
     if(purchaseData.amount!==undefined&&Math.round(Number(purchaseData.amount)*100)!==Math.round(existingPurchase.amount*100))
       throw new ConflictException('Posted purchase amount is locked');
-    const existingItemIds = existingPurchase.purchaseItems.map(item => item.id);
-    const newItemIds = purchaseItems.map(item => item.id).filter(Boolean);
-
-    // Determine which items need to be deleted (those not in the new items list)
-    const itemsToDelete = existingItemIds.filter(id => !newItemIds.includes(id));
-
-    try {
-      // Delete items not in the new list
-      if (itemsToDelete.length > 0) {
-        await this.purchaseItemRepository
-          .createQueryBuilder()
-          .delete()
-          .from(PurchaseItems)
-          .where('id IN (:...ids)', { ids: itemsToDelete })
-          .execute();
-      }
-
-      // Update the purchase (without purchaseItems)
-      await this.purchaseRepository.update(id, {note:purchaseData.note??existingPurchase.note,totalQuantity:purchaseData.totalQuantity??existingPurchase.totalQuantity});
-
-      // Update or create purchase items
-      for (const item of purchaseItems) {
-        if (item.id) {
-          // Update existing item
-          await this.purchaseItemRepository.update(item.id, {
-            quantity: item.quantity,
-            uomId: item.uomId,
-            baseUomId: item.baseUomId,
-            unit: parseFloat(item.unit.toString()),
-            unitPrice: parseFloat(item.unitPrice.toString()),
-            amount: item.amount,
-            description: item.description,
-            status: item.status,
-          });
-        } else {
-          // Create new item
-          const newItem = this.purchaseItemRepository.create({
-            purchaseId: id,
-            itemId: item.itemId,
-            uomId: item.uomId,
-            baseUomId: item.baseUomId,
-            unit: parseFloat(item.unit.toString()),
-            quantity: item.quantity,
-            unitPrice: parseFloat(item.unitPrice.toString()),
-            amount: item.amount,
-            description: item.description,
-            status: item.status,
-          });
-          await this.purchaseItemRepository.save(newItem);
+    await this.purchaseRepository.manager.transaction(async m=>{
+      const existing=await m.find(PurchaseItems,{where:{purchaseId:id},lock:{mode:'pessimistic_write'}});
+      const remaining=new Map(existing.map(line=>[line.id,line]));
+      const changes:PurchaseItems[]=[];
+      for(const item of purchaseItems??existing){
+        const old=remaining.get(item.id);
+        if(item.id&&!old)throw new ConflictException('Unknown or duplicate purchase line');
+        remaining.delete(item.id);
+        if(old && !['Purchased','Returned'].includes(old.status)){
+          if(old.status!==item.status || old.itemId!==item.itemId || old.uomId!==item.uomId ||
+            old.quantity!==Number(item.quantity) || old.unitPrice!==Number(item.unitPrice))
+            throw new ConflictException('Posted purchase lines are locked');
+          continue;
         }
+        changes.push(m.create(PurchaseItems,{id:old?.id,purchaseId:id,itemId:item.itemId,
+          uomId:item.uomId,...await purchaseFields(m,old?.status==='Returned'?{...item,status:'Purchased'}:item),unitPrice:item.unitPrice,
+          amount:item.amount,description:item.description}));
       }
-
-      return this.findOne(id);
-    } catch (error) {
-      console.error('Error updating purchase:', error);
-      if (error.code === 'ER_DUP_ENTRY') {
-        throw new ConflictException('Unique constraint failed. Please check your data.');
+      for(const line of remaining.values()){
+        if(line.status!=='Purchased')throw new ConflictException('Posted lines cannot be deleted');
+        await m.remove(line);
       }
-      throw new Error('An unexpected error occurred.');
-    }
+      await m.save(PurchaseItems,changes);
+      await m.update(Purchase,id,{note:purchaseData.note??existingPurchase.note,totalQuantity:purchaseData.totalQuantity??existingPurchase.totalQuantity});
+    });
+    return this.findOne(id);
   }
 
   async remove(id: string) {

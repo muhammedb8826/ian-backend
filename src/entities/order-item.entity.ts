@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { Item } from './item.entity';
 import { Order } from './order.entity';
@@ -29,10 +30,10 @@ export class OrderItems {
   @Column({ default: false })
   isNonStockService: boolean;
 
-  @Column('float', { nullable: true })
+  @Column({ ...measurement, nullable: true })
   width: number;
 
-  @Column('float', { nullable: true })
+  @Column({ ...measurement, nullable: true })
   height: number;
 
   @Column('float', { nullable: true })
@@ -50,23 +51,23 @@ export class OrderItems {
   @Column()
   uomId: string;
 
-  @Column()
+  @Column({ ...measurement })
   quantity: number;
 
   /** Cumulative units completed by production; stock is deducted proportionally per increment. */
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   quantityProduced: number;
 
   /** Cumulative units that have been printed/recorded as printed. */
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   quantityPrinted: number;
 
   /** Cumulative units that passed quality control. */
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   quantityQualityControlled: number;
 
   /** Cumulative units delivered to the customer. */
-  @Column('float', { default: 0 })
+  @Column({ ...measurement, default: 0 })
   quantityDelivered: number;
 
   @Column('float')
@@ -93,7 +94,7 @@ export class OrderItems {
   @Column()
   baseUomId: string;
 
-  @Column('float')
+  @Column({ ...measurement })
   unit: number;
 
   @Column('float', { default: 0 })

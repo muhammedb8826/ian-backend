@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { User } from './user.entity';
 import { Vendor } from './vendor.entity';
@@ -32,7 +33,7 @@ export class Purchase {
   @Column('float')
   totalAmount: number;
 
-  @Column()
+  @Column({ ...measurement })
   totalQuantity: number;
 
   @Column({ nullable: true })

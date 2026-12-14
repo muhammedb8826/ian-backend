@@ -1,3 +1,5 @@
+import { convertStock } from '../stock-conversion';
+import { roundUnits } from '../stock-units';
 import { requestFields } from './request-fields';
 import { Sale } from '../entities/sale.entity';
 import { SalesItemNote } from '../entities/sales-item-note.entity';
@@ -26,7 +28,7 @@ export class SaleItemsService {
   async create(createSaleItemDto: CreateSaleItemDto) {
     return this.saleItemRepository.save(
       this.saleItemRepository.create(
-        requestFields(createSaleItemDto, createSaleItemDto.saleId),
+        await requestFields(this.saleItemRepository.manager,createSaleItemDto, createSaleItemDto.saleId),
       ),
     );
   }
@@ -74,6 +76,7 @@ export class SaleItemsService {
           where: { id: line.itemId },
           lock,
         });
+        if (issue) Object.assign(line, await convertStock(manager, line));
         if (!Number.isFinite(line.unit) || line.unit <= 0)
           throw new ConflictException('Invalid stock quantity');
         const delta = issue ? line.unit : -line.unit;
@@ -83,7 +86,7 @@ export class SaleItemsService {
           where: { itemId: item.id, status: 'Active' },
           lock,
         });
-        const balance = (stock?.quantity ?? 0) + delta;
+        const balance = roundUnits((stock?.quantity ?? 0) + delta);
         if (balance < 0)
           throw new ConflictException(
             'Insufficient unused stock to reverse this issue',
@@ -101,7 +104,7 @@ export class SaleItemsService {
             unit: line.unit,
           });
         await manager.update(Item, item.id, {
-          quantity: item.quantity - delta,
+          quantity: roundUnits(item.quantity - delta),
         });
       }
       const now = new Date();

@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany, Unique } from 'typeorm';
 import { Item } from './item.entity';
 import { Purchase } from './purchase.entity';
@@ -16,7 +17,7 @@ export class PurchaseItems {
   @Column()
   itemId: string;
 
-  @Column()
+  @Column({ ...measurement })
   quantity: number;
 
   @Column('float')
@@ -43,7 +44,7 @@ export class PurchaseItems {
   @Column()
   baseUomId: string;
 
-  @Column('float')
+  @Column({ ...measurement })
   unit: number;
 
   @OneToMany(() => PurchaseItemNote, purchaseItemNote => purchaseItemNote.purchaseItem)

@@ -1,3 +1,4 @@
+import { convertStock } from '../stock-conversion';
 import {requirePaymentMethod} from '../common/payment-method';
 import {productionStatuses,allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
@@ -300,6 +301,8 @@ export class OrdersService {
         const serviceIdForCalculation = item.isNonStockService ? item.nonStockServiceId : item.serviceId;
 
         // Only calculate pricing if service information is provided
+        const stock = item.isNonStockService || item.nonStockServiceId ? null :
+          await convertStock(queryRunner.manager,item,{width,height});
         let totalCostResult = { totalCost: 0, unit: 0, baseUomId: item.baseUomId || item.uomId };
         let salesResult = { sales: 0, unit: 0, baseUomId: item.baseUomId || item.uomId };
         const componentsTotalCost = this.calculateComponentsTotalCost(resolvedComponents);
@@ -352,8 +355,8 @@ export class OrdersService {
           isDiscounted: item.isDiscounted || false,
           status:'Received',
           pricingId: item.pricingId,
-          unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
-          baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
+          unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
+          baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
@@ -722,6 +725,8 @@ export class OrdersService {
         const serviceId = isNonStockService ? item.nonStockServiceId : item.serviceId;
 
         // Only calculate pricing if service information is provided
+        const stock = item.isNonStockService || item.nonStockServiceId ? null :
+          await convertStock(queryRunner.manager,item,{width,height});
         let totalCostResult = { totalCost: 0, unit: 0, baseUomId: item.baseUomId || item.uomId };
         let salesResult = { sales: 0, unit: 0, baseUomId: item.baseUomId || item.uomId };
         const existingOrderItem = item.id
@@ -803,8 +808,8 @@ export class OrdersService {
             isDiscounted: item.isDiscounted || false,
             status:'Received',
             pricingId: item.pricingId,
-            unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
-            baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
+            unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
+            baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
             sales: salesResult.sales || 0,
           });
@@ -838,8 +843,8 @@ export class OrdersService {
             isDiscounted: item.isDiscounted || false,
             status:'Received',
             pricingId: item.pricingId,
-            unit: totalCostResult.unit || parseFloat((item.unit || 0).toString()),
-            baseUomId: totalCostResult.baseUomId || item.baseUomId || item.uomId,
+            unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
+            baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
             sales: salesResult.sales || 0,
           });

@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -56,7 +57,7 @@ export class ProformaInvoice {
   @Column('float', { default: 0 })
   grandTotal: number;
 
-  @Column({ default: 0 })
+  @Column({ ...measurement, default: 0 })
   totalQuantity: number;
 
   @Column({ nullable: true })

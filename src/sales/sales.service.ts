@@ -31,7 +31,7 @@ export class SalesService {
         totalQuantity: Number(dto.totalQuantity),
         note: dto.note,
       });
-      const lines = dto.saleItems.map((line) => requestFields(line, sale.id));
+      const lines = await Promise.all(dto.saleItems.map((line) => requestFields(manager,line, sale.id)));
       for (const line of lines) {
         const item = await manager.findOneBy(Item, { id: line.itemId });
         if (!item) throw new NotFoundException('Requested item not found');
@@ -126,7 +126,7 @@ export class SalesService {
         throw new ConflictException('Supply the request lines');
       const pending = new Map(existing.map((line) => [line.id, line]));
       for (const line of dto.saleItems) {
-        const fields = requestFields(line, id);
+        const fields = await requestFields(manager,line, id);
         if (line.id) {
           const saved = pending.get(line.id);
           if (!saved || saved.status !== 'Requested')

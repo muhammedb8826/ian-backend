@@ -1,3 +1,5 @@
+import { convertStock } from '../stock-conversion';
+import { consumption, roundUnits } from '../stock-units';
 import {authorizedQuantity,productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager, QueryRunner} from 'typeorm';
 import {User} from '../entities/user.entity';
@@ -93,7 +95,7 @@ export class OrderItemsService {
         issuedBy:[actor.first_name,actor.last_name].filter(Boolean).join(' ')||actor.email,
         item:line.item?.name||'',service:line.service?.name||line.nonStockService?.name||'',
         description:line.description||'',unit:line.uom?.abbreviation||'',
-        ordered:line.quantity,remaining:Math.max(0,line.quantity-Number(line.quantityDelivered)-quantity)
+        ordered:line.quantity,remaining:roundUnits(Math.max(0,line.quantity-Number(line.quantityDelivered)-quantity))
       };
     }else if(type==='PRODUCTION'||type==='PRINT'){
       const line=await m.findOneOrFail(OrderItems,{where:{id:orderItemId},relations:['item','item.machine']});
@@ -164,6 +166,9 @@ export class OrderItemsService {
       const { orderItemNotes, components: explicitComponents, ...orderItemData } = createOrderItemDto;
       void orderItemNotes;
       const orderItemDataToSave: Partial<OrderItems> = orderItemData;
+      if(!orderItemData.isNonStockService && !orderItemData.nonStockServiceId){
+        Object.assign(orderItemDataToSave,await convertStock(queryRunner.manager,createOrderItemDto,createOrderItemDto));
+      }
 
       const componentDtos =
         explicitComponents !== undefined
@@ -365,8 +370,8 @@ export class OrderItemsService {
         );
       }
 
-      const newProduced = producedSoFar + additional;
-      const unitPortion = (orderItem.unit / orderedQty) * additional;
+      const newProduced = roundUnits(producedSoFar + additional);
+      const unitPortion = consumption(orderItem.unit,orderedQty,producedSoFar,newProduced);
 
       if (!orderItem.isNonStockService && unitPortion > 0) {
         const operatorStock = await queryRunner.manager.findOne(OperatorStock, {lock:{mode:'pessimistic_write'},
@@ -386,7 +391,7 @@ export class OrderItemsService {
         }
 
         await queryRunner.manager.update(OperatorStock, operatorStock.id, {
-          quantity: operatorStock.quantity - unitPortion,
+          quantity: roundUnits(operatorStock.quantity - unitPortion),
         });
       }
 
@@ -469,12 +474,12 @@ export class OrderItemsService {
         throw new BadRequestException('Nothing to record (already fully completed/printed)');
       }
 
-      const newProduced = produced + additionalToProduce;
+      const newProduced = roundUnits(produced + additionalToProduce);
 
       // Printing == Production, so this step always behaves like production:
       // deduct stock proportionally (stock services only).
       if (additionalToProduce > 0 && !orderItem.isNonStockService) {
-        const unitPortion = (orderItem.unit / orderedQty) * additionalToProduce;
+        const unitPortion = consumption(orderItem.unit,orderedQty,produced,newProduced);
         if (unitPortion > 0) {
           const operatorStock = await queryRunner.manager.findOne(OperatorStock, {lock:{mode:'pessimistic_write'},
             where: { itemId: orderItem.itemId },
@@ -493,7 +498,7 @@ export class OrderItemsService {
           }
 
           await queryRunner.manager.update(OperatorStock, operatorStock.id, {
-            quantity: operatorStock.quantity - unitPortion,
+            quantity: roundUnits(operatorStock.quantity - unitPortion),
           });
         }
       }
@@ -554,7 +559,7 @@ export class OrderItemsService {
         throw new BadRequestException(`Cannot QC ${additional}; only ${remainingProducedToQc} completed units remain for QC`);
       }
 
-      const newQc = qc + additional;
+      const newQc = roundUnits(qc + additional);
 
       await this.appendEvent(queryRunner, user, orderItemId, 'QUALITY_CONTROL', additional);
 
@@ -624,7 +629,7 @@ export class OrderItemsService {
         throw new BadRequestException(`Cannot deliver ${additional}; only ${remainingQcToDeliver} QC units remain to deliver`);
       }
 
-      const newDelivered = delivered + additional;
+      const newDelivered = roundUnits(delivered + additional);
 
       const receipt = await this.appendEvent(queryRunner, user, orderItemId, 'DELIVERY', additional);
 

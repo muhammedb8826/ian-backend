@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { User } from './user.entity';
 import { SaleItems } from './sale-item.entity';
@@ -28,7 +29,7 @@ export class Sale {
   @UpdateDateColumn()
   updatedAt: Date;
 
-  @Column()
+  @Column({ ...measurement })
   totalQuantity: number;
 
   @OneToMany(() => SaleItems, saleItems => saleItems.sale)

@@ -30,6 +30,7 @@ export class OperatorStockService {
       .createQueryBuilder('operatorStock')
       .leftJoinAndSelect('operatorStock.item', 'item')
       .leftJoinAndSelect('operatorStock.uoms', 'uoms')
+      .leftJoinAndSelect('item.unitCategory', 'unitCategory')
       .orderBy('operatorStock.createdAt', 'DESC')
       .skip(Number(skip))
       .take(Number(take));

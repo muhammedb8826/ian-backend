@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany, Unique } from 'typeorm';
 import { UnitCategory } from './unit-category.entity';
 import { OperatorStock } from './operator-stock.entity';
@@ -19,7 +20,7 @@ export class UOM {
   @Column()
   abbreviation: string;
 
-  @Column('float')
+  @Column({ ...measurement })
   conversionRate: number;
 
   @Column({ default: false })

@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
 import { Customer } from './customer.entity';
 import { SalesPartner } from './sales-partner.entity';
@@ -37,7 +38,7 @@ export class Order {
   @Column('float')
   grandTotal: number;
 
-  @Column()
+  @Column({ ...measurement })
   totalQuantity: number;
 
   @Column({ nullable: true })

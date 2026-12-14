@@ -1,3 +1,4 @@
+import { measurement } from '../stock-units';
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, OneToMany, CreateDateColumn, UpdateDateColumn, JoinTable, JoinColumn, ManyToMany } from 'typeorm';
 import { Machine } from './machine.entity';
 import { UOM } from './uom.entity';
@@ -22,13 +23,13 @@ export class Item {
   @Column({ nullable: true })
   description: string;
 
-  @Column()
+  @Column({ ...measurement })
   reorder_level: number;
 
-  @Column()
+  @Column({ ...measurement })
   initial_stock: number;
 
-  @Column()
+  @Column({ ...measurement })
   updated_initial_stock: number;
 
   @Column()
@@ -46,7 +47,7 @@ export class Item {
   @Column({ default: true })
   can_be_sold: boolean;
 
-  @Column()
+  @Column({ ...measurement })
   quantity: number;
 
   /** Optional catalog purchase reference cost (per purchase UOM / business rule). Used for BOM cost fallbacks. */
