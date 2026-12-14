@@ -3,7 +3,7 @@ import { CreateProformaInvoiceItemDto } from './create-proforma-invoice-item.dto
 import { CreditTerm } from 'src/enums/credit-term.enum';
 
 export class CreateProformaInvoiceDto {
-  series: string;
+  series?: string;
   customerId: string;
   status?: string;
   @IsNotEmpty({ message: 'Start date is required' })

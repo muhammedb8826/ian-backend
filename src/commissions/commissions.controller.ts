@@ -8,6 +8,7 @@ import { RequirePermissions } from '../decorators';
 export class CommissionsController {
   constructor(private readonly commissionsService: CommissionsService) {}
 
+  @RequirePermissions('commissions.manage')
   @Post()
   create(@Body() createCommissionDto: CreateCommissionDto) {
     return this.commissionsService.create(createCommissionDto);
@@ -30,11 +31,13 @@ export class CommissionsController {
     return this.commissionsService.findOne(id);
   }
 
+  @RequirePermissions('commissions.manage')
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateCommissionDto: UpdateCommissionDto) {
     return this.commissionsService.update(id, updateCommissionDto);
   }
 
+  @RequirePermissions('commissions.manage')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.commissionsService.remove(id);

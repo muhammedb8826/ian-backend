@@ -29,10 +29,11 @@ export class OrdersController {
     @Query('item3') item3?: string,
     @Query('deliveryDate') deliveryDate?: string,
     @Query('paymentStatus') paymentStatus?: string,
+    @Query('status') status?: string,
   ) {
     const skip = (page - 1) * limit
     const take = limit
-    return this.ordersService.findAll(skip, take, search, startDate, endDate, item1, item2, item3, deliveryDate, paymentStatus);
+    return this.ordersService.findAll(skip, take, search, startDate, endDate, item1, item2, item3, deliveryDate, paymentStatus, status);
   }
 
     @Get('all')

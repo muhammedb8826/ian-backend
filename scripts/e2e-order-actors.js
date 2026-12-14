@@ -131,6 +131,11 @@ async function run() {
       } = require('../src/migrations/1793000000000-OperationsReports');
       const operationsMigration = new OperationsReports1793000000000();
       await operationsMigration.up(runner);
+      const {PaymentAccounts1794000000000}=require('../src/migrations/1794000000000-PaymentAccounts');
+      const accountsMigration=new PaymentAccounts1794000000000();
+      await accountsMigration.up(runner);
+      await accountsMigration.down(runner);
+      await accountsMigration.up(runner);
       const deliveryRoles = async () =>
         (
           await runner.query(
@@ -202,6 +207,7 @@ async function run() {
       ['full_credit', 0],
     ]) {
       console.log('SCENARIO', creditTerm);
+      const split=creditTerm==='full_credit';
       const quote = {
         customerId,
         series: 'PF-' + creditTerm,
@@ -239,6 +245,7 @@ async function run() {
         );
       }
       const pi = await call(R, 'post', 'proforma-invoices', quote);
+      assert.equal(pi.series, 'PI-'+String(['advance_30','advance_50','full_payment','full_credit'].indexOf(creditTerm)+1).padStart(4,'0')+'-'+date.slice(0,4));
       assert.equal(pi.deliveryDate ?? null, null);
       assert.equal(pi.fileNames?.length ?? 0, 0);
       assert.equal(
@@ -335,7 +342,8 @@ async function run() {
       await call(W, 'patch', issue, { ...request, status: 'Stocked-out' });
       assert.equal(await stock(), initial - 2);
       await call(R, 'post', item + '/record-print', { mode: 'ALL' }, true);
-      await print();
+      if(split)await call(O,'post',item+'/record-print',{mode:'CUSTOM',quantity:1});
+      else await print();
       const daily = 'reports/operator-day?day=' + date;
       await call(F, 'get', daily, undefined, true);
       const activity = await call(O, 'get', daily);
@@ -344,7 +352,7 @@ async function run() {
           (e) =>
             e.orderId === order.id &&
             e.actorId === ids[O] &&
-            e.quantity === 2 &&
+            e.quantity === (split?1:2) &&
             e.machine,
         ),
       );
@@ -369,8 +377,7 @@ async function run() {
           additionalQuantity: 1,
         });
       await qc();
-      await sign(true);
-      await qc();
+      if(!split)await qc();
       assert.equal((await state()).nextDepartment, 'Finance (Gate 2)');
       const deliver = (role, deny) =>
         call(
@@ -409,6 +416,20 @@ async function run() {
       assert.equal(first.id, partial.deliveryEventId);
       assert.equal(first.remaining, 1);
       assert.equal(first.quantity, 1);
+      if(split){
+        assert.equal((await state()).nextDepartment,'Production');
+        assert.equal((await state()).status,'Partially Delivered');
+        assert.equal((await call(F,'get','orders?status=Partially%20Delivered')).total,1);
+        await call(R,'post',item+'/record-delivery',{additionalQuantity:1},true);
+        assert.equal((await queue()).orderItems[0].status,'Until Delivery');
+        assert.equal((await details()).length,1);
+        await print();
+        await qc();
+        assert.equal((await state()).nextDepartment,'Finance (Gate 2)');
+        await call(R,'post',item+'/record-delivery',{additionalQuantity:1},true);
+        await sign();
+        console.log('PASS separate Gate 2 per completed batch');
+      }
       const last = await call(R, 'post', item + '/record-delivery', {
         additionalQuantity: 1,
       });
@@ -440,12 +461,14 @@ async function run() {
       );
       if (creditTerm === 'full_credit') {
         const list = (query) => call(F, 'get', 'orders?limit=2&' + query);
-        const first = await list('page=1&search=PF-');
-        const second = await list('page=2&search=PF-');
+        const first = await list('page=1&search=PI-');
+        const second = await list('page=2&search=PI-');
         assert.equal(first.total, 4);
+        assert.equal((await list('status=Delivered')).total,4);
+        assert.equal((await list('status=Pending')).total,0);
         assert.equal(Number(first.grandTotalSum), 920);
         assert.equal(new Set([...first.orders, ...second.orders].map(row => row.id)).size, 4);
-        const outstanding = await list('paymentStatus=Not%20Paid&search=PF-full');
+        const outstanding = await list('paymentStatus=Not%20Paid&search=PI-0004');
         assert.equal(outstanding.total, 1);
         assert.equal(outstanding.orders[0].id, order.id);
         assert.equal(Number(outstanding.grandTotalSum), 230);
@@ -542,6 +565,33 @@ async function run() {
         console.log(
           'PASS full credit collection, settlement, payment methods and historical receipts',
         );
+        const concurrent=await Promise.all([1,2,3].map(()=>call(R,'post','proforma-invoices',{...quote,series:undefined})));
+        assert.deepEqual(concurrent.map(p=>p.series).sort(),[5,6,7].map(n=>'PI-000'+n+'-'+date.slice(0,4)));
+        console.log('PASS concurrent sequential proformas');
+        const ledger=()=>call(F,'get','payment-methods/ledger');
+        const txn=(body,deny=false)=>call(F,'post','payment-methods/transactions',body,deny);
+        await call(O,'get','payment-methods/ledger',undefined,true);
+        const bank={code:'Test Wallet',kind:'Bank',bank:'Example',holder:'IAN',accountNumber:'00123',opening:500};
+        await call(A,'post','payment-methods/account',bank);
+        await call(A,'post','payment-methods/account',bank,true);
+        const vendorId=await add('vendors',{fullName:'Sample supplier',phone:'0990000000'});
+        const buy=(paymentMethod,series)=>call(A,'post','purchases',{vendorId,series,status:'Purchased',paymentMethod,reference:series,amount:200,totalAmount:200,orderDate:date,totalQuantity:2,purchaseItems:[{...line,status:'Purchased',amount:200}]});
+        await buy(bank.code,'PO-1');
+        const onCredit=await buy('supplier-credit','PO-2');
+        const balanceOf=async()=> (await ledger()).accounts.find(a=>a.code===bank.code).balance;
+        assert.equal(await balanceOf(),350);
+        const payment={code:bank.code,kind:'Supplier payment',purchaseId:onCredit.id,amount:90,reference:'Supplier-1'};
+        await txn(payment);
+        await txn(payment,true);
+        await txn({...payment,amount:111,reference:'Too much'},true);
+        assert.equal((await ledger()).payables[0].balance,110);
+        await txn({...payment,amount:110,reference:'Supplier-2'});
+        assert.equal((await ledger()).payables[0].balance,0);
+        assert.equal(await balanceOf(),150);
+        await txn({code:'cash',target:bank.code,kind:'Transfer',amount:15,reference:'Move-1'});
+        assert.equal(await balanceOf(),165);
+        assert.equal((await ledger()).accounts.find(a=>a.code==='cash').balance,855);
+        console.log('PASS payment accounts and supplier installments');
         const probe = await call(O, 'post', 'sales', {
           series: 'SEPARATION',
           operatorId: ids[O],

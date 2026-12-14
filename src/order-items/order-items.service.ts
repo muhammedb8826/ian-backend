@@ -1,4 +1,4 @@
-import {productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
+import {authorizedQuantity,productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager, QueryRunner} from 'typeorm';
 import {User} from '../entities/user.entity';
 import {Customer} from '../entities/customer.entity';
@@ -619,7 +619,7 @@ export class OrderItemsService {
       const qc = this.clampNonNegativeFloat((orderItem as any).quantityQualityControlled);
       const delivered = this.clampNonNegativeFloat((orderItem as any).quantityDelivered);
 
-      const remainingQcToDeliver = Math.max(0, Math.min(orderedQty, qc) - delivered);
+      const remainingQcToDeliver = Math.max(0, Math.min(orderedQty, qc, authorizedQuantity(order,orderItem)) - delivered);
       if (additional > remainingQcToDeliver + 1e-9) {
         throw new BadRequestException(`Cannot deliver ${additional}; only ${remainingQcToDeliver} QC units remain to deliver`);
       }
@@ -662,7 +662,7 @@ export class OrderItemsService {
       if(!productionStatuses.includes(line.status))throw new ConflictException('Design must be ready for print');
     }else if(action==='Quality control'){
       allowPerm(actor,'jobs.progress', 'jobs.finish', 'jobs.approve');
-      if(!['Approved','Production','Quality Control','Printed','Completed'].includes(line.status))throw new ConflictException('Print must be ready for QC');
+      if(!['Approved','Production','Quality Control','Printed','Completed','Until Delivery'].includes(line.status))throw new ConflictException('Print must be ready for QC');
     }else if(action==='Delivery'){
       // Handover requires an explicit grant, even for administrators.
       if (!actor.permissions?.includes('jobs.deliver')) {
@@ -714,7 +714,9 @@ export class OrderItemsService {
 
     let newOrderStatus = 'Processing'; // Default status
 
-    if (allReceived) {
+    if (!allDelivered && orderItems.some(item => Number(item.quantityDelivered)>0)) {
+      newOrderStatus='Partially Delivered';
+    } else if (allReceived) {
       newOrderStatus = 'Pending';
     } else if (allPrinted) {
       newOrderStatus = 'Printed';

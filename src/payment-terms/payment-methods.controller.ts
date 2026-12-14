@@ -1,4 +1,11 @@
 import {
+  accountLedger,
+  postMovement,
+  supplierCredit,
+  validAmount,
+} from './account-ledger';
+import { Req } from '@nestjs/common';
+import {
   BadRequestException,
   Body,
   ConflictException,
@@ -15,10 +22,88 @@ import { RequirePermissions } from '../decorators';
 export class PaymentMethodsController {
   constructor(private readonly db: DataSource) {}
   @Get()
-  list() {
-    return this.db
+  async list() {
+    const methods = await this.db
       .getRepository(PaymentMethod)
       .find({ order: { name: 'ASC' } });
+    const banks = await this.db.query(
+      "SELECT code,bank,RIGHT(accountNumber,4) AS ending FROM payment_accounts WHERE kind='Bank'",
+    );
+    return methods.map((method) => {
+      const profile = banks.find((row) => row.code === method.code);
+      return {
+        ...method,
+        displayName: profile
+          ? method.name + ' / ' + profile.bank + ' ...' + profile.ending
+          : method.name,
+      };
+    });
+  }
+
+  @Get('ledger')
+  @RequirePermissions('payments.manage', 'settings.manage')
+  ledger() {
+    return this.db.transaction((m) => accountLedger(m));
+  }
+
+  @Post('transactions')
+  @RequirePermissions('payments.manage')
+  post(@Body() body: Parameters<typeof postMovement>[1], @Req() req) {
+    return this.db.transaction((m) => postMovement(m, body, req.user.id));
+  }
+
+  @Post('account')
+  @RequirePermissions('settings.manage')
+  async account(
+    @Body()
+    body: {
+      code: string;
+      kind: string;
+      bank: string;
+      holder: string;
+      accountNumber: string;
+      opening: number;
+    },
+    @Req() req,
+  ) {
+    const { code, kind } = body;
+    if (
+      typeof code !== 'string' ||
+      !code ||
+      !['Bank', 'Cash', 'Wallet', 'Other'].includes(kind) ||
+      (await this.db.manager.findOneBy(PaymentMethod, { code }))?.code !== code
+    )
+      throw new BadRequestException('Choose a method and account type');
+    const bank = kind === 'Bank';
+    const details = [body.bank, body.holder, body.accountNumber].map((v) =>
+      typeof v === 'string' ? v.trim() : '',
+    );
+    if (
+      bank &&
+      (details.some((v) => !v || v.length > 120) || details[2].length > 64)
+    )
+      throw new BadRequestException(
+        'Provide bank name, account holder and account number',
+      );
+    try {
+      await this.db.query(
+        'INSERT INTO payment_accounts (code,kind,bank,holder,accountNumber,opening,actor) VALUES (?,?,?,?,?,?,?)',
+        [
+          code,
+          kind,
+          ...(bank ? details : [null, null, null]),
+          validAmount(body.opening, true),
+          req.user.id,
+        ],
+      );
+    } catch (e) {
+      if (e.code === 'ER_DUP_ENTRY')
+        throw new ConflictException(
+          'Method already configured or bank account already exists',
+        );
+      throw e;
+    }
+    return { code };
   }
 
   @Post()
@@ -26,7 +111,7 @@ export class PaymentMethodsController {
   async create(@Body('name') input: unknown) {
     const name =
       typeof input === 'string' ? input.trim().replace(/\s+/g, ' ') : '';
-    if (!name || name.length > 80)
+    if (!name || name.toLowerCase() === supplierCredit || name.length > 80)
       throw new BadRequestException(
         'Enter a payment method name up to 80 characters',
       );

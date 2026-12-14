@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, Patch, Param, Delete, Query } from '@nestjs/common';
 import { PurchasesService } from './purchases.service';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
 import { UpdatePurchaseDto } from './dto/update-purchase.dto';
@@ -8,9 +8,10 @@ import { RequirePermissions } from '../decorators';
 export class PurchasesController {
   constructor(private readonly purchasesService: PurchasesService) {}
 
+  @RequirePermissions('purchases.create')
   @Post()
-  create(@Body() createPurchaseDto: CreatePurchaseDto) {
-    return this.purchasesService.create(createPurchaseDto);
+  create(@Body() createPurchaseDto: CreatePurchaseDto,@Req() req) {
+    return this.purchasesService.create({...createPurchaseDto,purchaserId:req.user.id});
   }
 
   @Get()
@@ -39,11 +40,13 @@ export class PurchasesController {
     return this.purchasesService.findOne(id);
   }
 
+  @RequirePermissions('purchases.update')
   @Patch(':id')
   update(@Param('id') id: string, @Body() updatePurchaseDto: UpdatePurchaseDto) {
     return this.purchasesService.update(id, updatePurchaseDto);
   }
 
+  @RequirePermissions('purchases.delete')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.purchasesService.remove(id);

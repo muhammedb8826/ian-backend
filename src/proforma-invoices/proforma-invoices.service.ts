@@ -259,9 +259,6 @@ export class ProformaInvoicesService {
     if (!dto.customerId) {
       throw new BadRequestException('Customer ID is required');
     }
-    if (!dto.series) {
-      throw new BadRequestException('Series is required');
-    }
     this.validateItems(dto.items);
     const period = proformaPeriod(dto.issueDate, dto.validUntil);
 
@@ -281,8 +278,23 @@ export class ProformaInvoicesService {
     await queryRunner.startTransaction();
 
     try {
+      const year = new Intl.DateTimeFormat('en', {year:'numeric',timeZone:'Africa/Nairobi'}).format(new Date());
+      const key='PI-'+year;
+      // The counter row stays locked through invoice creation and rolls back with it.
+      await queryRunner.query('INSERT INTO document_sequences (prefix,counter) VALUES (?,0) ON DUPLICATE KEY UPDATE counter=counter',[key]);
+      const [row]=await queryRunner.query('SELECT counter FROM document_sequences WHERE prefix=? FOR UPDATE',[key]);
+      let next=Number(row.counter);
+      if(!next){
+        const [last]=await queryRunner.query("SELECT MAX(CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(series,'-',2),'-',-1) AS UNSIGNED)) AS n FROM proforma_invoices WHERE series REGEXP ?",['^PI-[0-9]{4,5}-'+year+'$']);
+        next=Number(last.n||0);
+      }
+      let series:string;
+      do {
+        series='PI-'+String(++next).padStart(4,'0')+'-'+year;
+      } while((await queryRunner.query('SELECT id FROM proforma_invoices WHERE series=? UNION ALL SELECT id FROM orders WHERE series=? LIMIT 1',[series,series])).length);
+      await queryRunner.query('UPDATE document_sequences SET counter=? WHERE prefix=?',[next,key]);
       const proforma = this.proformaRepository.create({
-        series: dto.series,
+        series,
         customerId: dto.customerId,
         // Supervisor gate: always start PendingApproval (ignore client Draft)
         status: 'PendingApproval',
@@ -375,7 +387,7 @@ export class ProformaInvoicesService {
     await queryRunner.startTransaction();
 
     try {
-      existing.series = dto.series ?? existing.series;
+      // Keep the issued number immutable.
       existing.customerId = dto.customerId ?? existing.customerId;
       Object.assign(existing, period);
       existing.orderSource = dto.orderSource ?? existing.orderSource;

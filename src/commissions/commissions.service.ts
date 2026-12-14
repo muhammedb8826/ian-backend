@@ -1,5 +1,5 @@
 import {requirePaymentMethod} from '../common/payment-method';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateCommissionDto } from './dto/create-commission.dto';
@@ -102,7 +102,8 @@ export class CommissionsService {
 
     for(const tx of updateCommissionDto.transactions){
       const old=await this.commissionTransactionRepository.findOneByOrFail({id:tx.id,commissionId:id});
-      if(old.paymentMethod!==tx.paymentMethod)await requirePaymentMethod(this.commissionRepository.manager,tx.paymentMethod);
+      if(old.status.toLowerCase()==='paid' && (tx.status?.toLowerCase()!=='paid'||Number(old.amount)!==Number(tx.amount)||old.paymentMethod!==tx.paymentMethod||old.reference!==tx.reference))throw new ConflictException('Posted commissions are locked');
+      if(old.paymentMethod!==tx.paymentMethod || (old.status.toLowerCase()!=='paid'&&tx.status.toLowerCase()==='paid'))await requirePaymentMethod(this.commissionRepository.manager,tx.paymentMethod);
     }
     const { totalAmount, paidAmount } = updateCommissionDto;
 
@@ -134,6 +135,7 @@ export class CommissionsService {
     if (!commission) {
       throw new NotFoundException(`Commission with ID ${id} not found`);
     }
+    if((await this.commissionTransactionRepository.findBy({commissionId:id})).some(t=>t.status.toLowerCase()==='paid'))throw new ConflictException('Posted commissions are locked');
     return await this.commissionRepository.remove(commission);
   }
 }

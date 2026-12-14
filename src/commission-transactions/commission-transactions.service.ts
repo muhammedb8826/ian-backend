@@ -77,6 +77,7 @@ export class CommissionTransactionsService {
       throw new NotFoundException(`Commission Transaction with ID ${id} not found`);
     }
 
+    if(commissionTransaction.status.toLowerCase()==='paid')throw new ConflictException('Posted commissions are locked');
     if(updateCommissionTransactionDto.paymentMethod!==undefined && commissionTransaction.paymentMethod!==updateCommissionTransactionDto.paymentMethod)await requirePaymentMethod(this.commissionTransactionRepository.manager,updateCommissionTransactionDto.paymentMethod);
     await this.commissionTransactionRepository.update(id, {
       date: new Date(updateCommissionTransactionDto.date),
@@ -108,6 +109,7 @@ export class CommissionTransactionsService {
       throw new NotFoundException(`Commission Transaction with ID ${id} not found`);
     }
 
+    if(commissionTransaction.status.toLowerCase()==='paid')throw new ConflictException('Posted commissions are locked');
     await this.commissionTransactionRepository.remove(commissionTransaction);
     return { message: `Commission Transaction with ID ${id} removed successfully` };
   }

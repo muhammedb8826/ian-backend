@@ -1,3 +1,5 @@
+import {addMovement,supplierCredit,validAmount} from '../payment-terms/account-ledger';
+import {businessDay} from '../reports/statement';
 import {requirePaymentMethod} from '../common/payment-method';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -25,7 +27,13 @@ export class PurchasesService {
   async create(createPurchaseDto: CreatePurchaseDto) {
     const { vendorId, purchaserId, ...purchaseData } = createPurchaseDto;
     
-    await requirePaymentMethod(this.purchaseRepository.manager,purchaseData.paymentMethod);
+    const amount=validAmount(purchaseData.amount);
+    const credit=purchaseData.paymentMethod===supplierCredit;
+    if (typeof purchaseData.status !== 'string' || ['cancelled','canceled','rejected','void'].includes(purchaseData.status.toLowerCase()))throw new BadRequestException('Select an active purchase status');
+    if (purchaseData.reference && (typeof purchaseData.reference!=='string'||purchaseData.reference.length>120))throw new BadRequestException('Use a reference of up to 120 characters');
+    if(!credit)await requirePaymentMethod(this.purchaseRepository.manager,purchaseData.paymentMethod);
+    if(!createPurchaseDto.purchaseItems?.length)throw new BadRequestException('Add a purchase item');
+    if(!Number.isFinite(new Date(purchaseData.orderDate).getTime()))throw new BadRequestException('Invalid purchase date');
     try {
       const purchase = this.purchaseRepository.create({
         series: purchaseData.series,
@@ -33,7 +41,7 @@ export class PurchasesService {
         orderDate: new Date(purchaseData.orderDate),
         paymentMethod: purchaseData.paymentMethod,
         amount: parseFloat(purchaseData.amount.toString()),
-        reference: purchaseData.reference,
+        reference: purchaseData.reference || '',
         totalAmount: parseFloat(purchaseData.totalAmount.toString()),
         totalQuantity: parseFloat(purchaseData.totalQuantity.toString()),
         note: purchaseData.note,
@@ -41,7 +49,8 @@ export class PurchasesService {
         purchaserId,
       });
 
-      const savedPurchase = await this.purchaseRepository.save(purchase);
+      const savedPurchase = await this.purchaseRepository.manager.transaction(async m=>{
+      const savedPurchase = await m.save(purchase);
 
       // Create purchase items
       const purchaseItems = createPurchaseDto.purchaseItems.map(item => 
@@ -59,11 +68,15 @@ export class PurchasesService {
         })
       );
 
-      await this.purchaseItemRepository.save(purchaseItems);
+      await m.save(PurchaseItems,purchaseItems);
+      if(!credit)await addMovement(m,purchase.paymentMethod,'Purchase',-amount,purchase.reference?.trim()||'PO-'+purchase.id,purchaserId,businessDay(purchase.orderDate),purchase.id);
+      return savedPurchase;
+      });
 
       return this.findOne(savedPurchase.id);
 
     } catch (error) {
+      if(error instanceof ConflictException)throw error;
       console.error("Error creating purchase:", error);
 
       if (error.code === 'ER_DUP_ENTRY') {
@@ -166,7 +179,13 @@ export class PurchasesService {
     }
 
     // Extract existing item IDs for comparison
-    if(purchaseData.paymentMethod!==undefined&&purchaseData.paymentMethod!==existingPurchase.paymentMethod) await requirePaymentMethod(this.purchaseRepository.manager,purchaseData.paymentMethod);
+    // Changing a posted document would silently move cash or supplier debt.
+    for(const key of ['id','vendorId','series','paymentMethod','reference','status'] as const){
+      if(purchaseData[key]!==undefined&&purchaseData[key]!==existingPurchase[key])
+        throw new ConflictException('Posted purchase details are locked');
+    }
+    if(purchaseData.amount!==undefined&&Math.round(Number(purchaseData.amount)*100)!==Math.round(existingPurchase.amount*100))
+      throw new ConflictException('Posted purchase amount is locked');
     const existingItemIds = existingPurchase.purchaseItems.map(item => item.id);
     const newItemIds = purchaseItems.map(item => item.id).filter(Boolean);
 
@@ -185,7 +204,7 @@ export class PurchasesService {
       }
 
       // Update the purchase (without purchaseItems)
-      await this.purchaseRepository.update(id, purchaseData);
+      await this.purchaseRepository.update(id, {note:purchaseData.note??existingPurchase.note,totalQuantity:purchaseData.totalQuantity??existingPurchase.totalQuantity});
 
       // Update or create purchase items
       for (const item of purchaseItems) {

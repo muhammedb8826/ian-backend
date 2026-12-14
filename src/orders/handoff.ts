@@ -9,7 +9,7 @@ import {CreditTerm} from '../enums/credit-term.enum';
 import {canStartDesign,canDeliver,requiredPercentForCreditTerm} from '../common/credit-term.util';
 
 export type Staff={id:string;roles:string;permissions?:string[]};
-export type Handoff={receiptActors?:Record<string,string>; dueDates?:{date:string;at:string;actor:string}[];customerId:string;request?:string;proforma?:string;released?:boolean;confirmed?:boolean;history:{actor:string;role:string;action:string;at:string}[]};
+export type Handoff={deliveryLimits?:Record<string,number>;receiptActors?:Record<string,string>; dueDates?:{date:string;at:string;actor:string}[];customerId:string;request?:string;proforma?:string;released?:boolean;confirmed?:boolean;history:{actor:string;role:string;action:string;at:string}[]};
 export function allow(user:Staff,...roles:string[]){
  if(!user?.id||!['ADMIN',...roles].includes(user.roles))throw new ForbiddenException('This action belongs to '+roles.join(' or '));
 }
@@ -36,6 +36,19 @@ export function complete(lines:OrderItems[]){
  });
 }
 
+function ready(line: OrderItems) {
+  return Math.max(0,Math.min(Number(line.quantity),Number(line.quantityProduced)||0,Number(line.quantityQualityControlled)||0));
+}
+export function authorizedQuantity(order:Order,line:OrderItems){
+  if(!order.handoff?.confirmed)return 0;
+  // Earlier confirmations required QC of every unit.
+  const limits=order.handoff.deliveryLimits;
+  return limits ? Number(limits[line.id]||0) : ready(line);
+}
+function needsConfirmation(order:Order,line:OrderItems){
+  return ready(line)>Math.max(authorizedQuantity(order,line),Number(line.quantityDelivered)||0)+1e-9;
+}
+
 export function financeAction(order: Order, lines: OrderItems[], sign: boolean, user: Staff) {
   if (!sign) {
     allowPerm(user, 'jobs.payment', 'payments.manage');
@@ -46,9 +59,8 @@ export function financeAction(order: Order, lines: OrderItems[], sign: boolean, 
     return 'release';
   }
   allowPerm(user, 'jobs.confirm', 'payments.manage');
-  if (order.handoff.confirmed) throw new ConflictException('Delivery already confirmed');
-  if (!complete(lines)) {
-    throw new ConflictException('Finish production and quality control for every line before Finance confirms delivery');
+  if (!lines.some(line=>needsConfirmation(order,line))) {
+    throw new ConflictException(order.handoff.confirmed?'Delivery already confirmed for all ready quantities':'Finish production and QC for at least one unit');
   }
   return 'confirm';
 }
@@ -59,7 +71,7 @@ export function requireRelease(order:Order,delivery=false){
 }
 
 // Edited is the existing designer transfer status. Approved covers older reviewed lines.
-export const productionStatuses = ['Edited','Approved','Production','Quality Control','Printed'];
+export const productionStatuses = ['Edited','Approved','Production','Quality Control','Printed','Until Delivery'];
 
 /** Who owns the next departmental step (guide flowchart). */
 export function nextDepartment(order:Order,lines:OrderItems[]=[]){
@@ -70,7 +82,8 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  const qty=(n:any)=>Math.max(0,Number(n)||0);
  const allDelivered=items.every(l=>qty(l.quantityDelivered)>=qty(l.quantity)-1e-9);
  if(allDelivered)return 'Done';
- if(!order.handoff?.confirmed&&complete(items))return 'Finance (Gate 2)';
+ if(items.some(l=>needsConfirmation(order,l)))return 'Finance (Gate 2)';
+ if(items.some(l=>authorizedQuantity(order,l)>qty(l.quantityDelivered)+1e-9))return 'Reception (Delivery)';
  const needsDesign=items.some(l=>['Received','Rejected'].includes(l.status));
  if(needsDesign)return 'Design';
 
@@ -113,7 +126,7 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  const old=existing.find(t=>t.id===row.id);
  if(row.id&&(!old||seen.has(row.id)))throw new ConflictException('Invalid payment reference');
  if(old)seen.add(old.id);
- const status=String(row.status).toLowerCase()==='paid'?'Paid':'Pending';
+ const status=String(row.status??'paid').toLowerCase()==='paid'?'Paid':'Pending';
  if(old&&old.status.toLowerCase()==='paid'){
  if(status!=='Paid'||amount!==cents(old.amount)||row.paymentMethod!==old.paymentMethod||row.reference!==old.reference)throw new ConflictException('Posted receipts cannot be edited');
  }else{
@@ -138,7 +151,11 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  const labels={release:'Verified request and released to design',confirm:'Confirmed for delivery',payment:'Recorded payment'};
  record(order,user,labels[action]+' / '+term.creditTerm+' / ETB '+term.totalAmount+' paid');
  if(action==='release')order.handoff.released=true;
- if(action==='confirm')order.handoff.confirmed=true;
+ if(action==='confirm'){
+   order.handoff.confirmed=true;
+   order.handoff.deliveryLimits=Object.fromEntries(lines.map(line=>[line.id,ready(line)]));
+   order.handoff.history[order.handoff.history.length-1].action+=' / cumulative release '+JSON.stringify(order.handoff.deliveryLimits);
+ }
  await m.save(order);
  const paidPercent=total>0?Math.min(100,(paid/total)*100):100;
  return {

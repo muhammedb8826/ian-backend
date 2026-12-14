@@ -390,6 +390,7 @@ export class OrdersService {
 
       // Create commission if provided
       if (createOrderDto.commission) {
+        if(createOrderDto.commission.transactions?.some(t=>t.status?.toLowerCase()==='paid')||Number(createOrderDto.commission.paidAmount)>0)throw new ConflictException('Post commissions through Finance');
         const commission = this.commissionRepository.create({
           orderId: savedOrder.id,
           salesPartnerId: createOrderDto.commission.salesPartnerId,
@@ -461,7 +462,7 @@ export class OrdersService {
     }
   }
 
-  async findAll(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item1?: string, item2?: string, item3?: string, deliveryDate?: string, paymentStatus?: string) {
+  async findAll(skip: number, take: number, search?: string, startDate?: string, endDate?: string, item1?: string, item2?: string, item3?: string, deliveryDate?: string, paymentStatus?: string, status?: string) {
     const queryBuilder = this.orderRepository
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')
@@ -498,6 +499,7 @@ export class OrdersService {
     if (deliveryDate) {
       queryBuilder.andWhere('order.deliveryDate >= :deliveryDate AND order.deliveryDate < DATE_ADD(:deliveryDate, INTERVAL 1 DAY)', { deliveryDate });
     }
+    if (status) queryBuilder.andWhere('order.status = :status', {status});
     if (paymentStatus) queryBuilder.andWhere('paymentTerm.status = :paymentStatus', { paymentStatus });
 
     // Collect the provided item names into an array
@@ -544,7 +546,7 @@ export class OrdersService {
         .innerJoin('user_machine', 'assignment', 'assignment.machineId = material.machineId AND assignment.userId = :userId', {userId:user.id})
         .where('job.adminApproval = true')
         .andWhere("JSON_UNQUOTE(JSON_EXTRACT(job.handoff, '$.released')) = 'true'")
-        .andWhere('line.status IN (:...statuses)', {statuses:[...productionStatuses,'Completed','Until Delivery','Delivered']})
+        .andWhere('line.status IN (:...statuses)', {statuses:[...productionStatuses,'Completed','Delivered']})
         .orderBy('job.createdAt','DESC')
         .getMany();
     }
@@ -854,6 +856,7 @@ export class OrdersService {
  await queryRunner.manager.update(PaymentTerm,term.id,{remainingAmount:Number(orderData.grandTotal)-Number(term.totalAmount)});
       // Handle commission
       if (commission) {
+        if(existingOrder.commission?.some(c=>c.transactions?.some(t=>t.status?.toLowerCase()==='paid')) || commission.transactions?.some(t=>t.status?.toLowerCase()==='paid')||Number(commission.paidAmount)>0)throw new ConflictException('Posted commissions are locked. Use Finance to post payments.');
         // Delete existing commission and transactions if they exist
         if (existingOrder.commission && existingOrder.commission.length > 0) {
           await queryRunner.manager.delete(CommissionTransaction, { commissionId: existingOrder.commission[0].id });
@@ -939,7 +942,7 @@ export class OrdersService {
         throw new NotFoundException(`Order with ID ${id} not found`);
       }
 
-      if(order.adminApproval||order.paymentTerm?.some(t=>t.transactions?.length))throw new ConflictException('Approved or paid orders cannot be deleted');
+      if(order.adminApproval||order.commission?.some(c=>c.transactions?.some(t=>t.status?.toLowerCase()==='paid'))||order.paymentTerm?.some(t=>t.transactions?.length))throw new ConflictException('Approved or paid orders cannot be deleted');
       // Check if all order items have "received" status
       if (order.orderItems && order.orderItems.length > 0) {
         const nonReceivedItems = order.orderItems.filter(item => item.status !== 'Received');
