@@ -1,3 +1,7 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ReportsService } from './reports.service';
+import { businessDay, statements } from './statement';
+import { checkCustomer, record } from '../orders/handoff';
 import {
   BadRequestException,
   Body,
@@ -28,7 +32,10 @@ const money = (n: number) => Math.round(Number(n) * 100) / 100;
 
 @Controller('reports')
 export class OperationsController {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    private readonly reports: ReportsService,
+  ) {}
 
   @Get('operator-day')
   @RequirePermissions('jobs.progress', 'jobs.finish', 'jobs.approve')
@@ -156,6 +163,131 @@ export class OperationsController {
       date: e.createdAt,
       quantity: e.quantity,
     }));
+  }
+
+  @Put('receivables/:id/due-date')
+  @RequirePermissions('payments.manage', 'jobs.payment')
+  async dueDate(
+    @Param('id') id: string,
+    @Body() body: { date: string; customerId: string; version: string },
+    @Req() req,
+  ) {
+    if (typeof body?.date !== 'string' || !body.customerId)
+      throw new BadRequestException('Customer and date are required');
+    dayStart(body.date);
+    return this.db.transaction(async (m) => {
+      const job = await m.findOne(Order, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!job) throw new NotFoundException('Unknown order');
+      checkCustomer(job, body.customerId);
+      if (
+        !job.adminApproval ||
+        ['Cancelled', 'Canceled', 'Void', 'Rejected'].includes(job.status)
+      )
+        throw new ConflictException('Order is not active');
+      if (body.date < businessDay(job.orderDate))
+        throw new BadRequestException('Due date cannot precede the order');
+      const changes = job.handoff?.dueDates ?? [];
+      if ((changes[changes.length - 1]?.at || '') !== body.version)
+        throw new ConflictException('Due date changed. Refresh the statement.');
+      record(job, req.user, 'Agreed payment due ' + body.date);
+      job.handoff.dueDates = [
+        ...changes,
+        { date: body.date, actor: req.user.id, at: new Date().toISOString() },
+      ];
+      await m.save(job);
+      return { date: body.date };
+    });
+  }
+
+  @Get('statements')
+  @RequirePermissions('reports.read')
+  async statement(
+    @Query('start') start = '',
+    @Query('end') end = '',
+    @Query('search') search = '',
+  ) {
+    end = end || businessDay(new Date());
+    dayStart(end);
+    if (start) dayStart(start);
+    if (start > end) throw new BadRequestException('Invalid date range');
+    if (typeof search !== 'string')
+      throw new BadRequestException('Invalid customer search');
+    const qb = this.db
+      .getRepository(Order)
+      .createQueryBuilder('job')
+      .innerJoinAndSelect('job.customer', 'customer')
+      .leftJoinAndSelect('job.paymentTerm', 'term')
+      .leftJoinAndSelect('term.transactions', 'receipt')
+      .where('job.adminApproval = true')
+      .andWhere('job.status NOT IN (:...excluded)', {
+        excluded: ['Cancelled', 'Canceled', 'Void', 'Rejected'],
+      })
+      .orderBy('job.orderDate', 'ASC')
+      .addOrderBy('job.id', 'ASC');
+    if (search.trim())
+      qb.andWhere(
+        '(customer.fullName LIKE :text OR customer.company LIKE :text OR customer.phone LIKE :text)',
+        { text: '%' + search.trim() + '%' },
+      );
+    const orders = await qb.getMany();
+    const actors = new Set<string>();
+    for (const order of orders)
+      for (const id of Object.values(order.handoff?.receiptActors ?? {}))
+        actors.add(id);
+    const staff = actors.size
+      ? await this.db
+          .getRepository(User)
+          .find({
+            select: {
+              id: true,
+              first_name: true,
+              last_name: true,
+              email: true,
+            },
+            where: { id: In([...actors]) },
+          })
+      : [];
+    const names = new Map(
+      staff.map((u) => [
+        u.id,
+        [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email,
+      ]),
+    );
+    // Load cost lines separately so each receipt isn't repeated for every component.
+    const period = orders.filter(
+      (o) =>
+        businessDay(o.orderDate) >= start && businessDay(o.orderDate) <= end,
+    );
+    for (let i = 0; i < period.length; i += 250) {
+      const batch = period.slice(i, i + 250);
+      const details = await this.db.getRepository(Order).find({
+        where: { id: In(batch.map((o) => o.id)) },
+        relations: {
+          orderItems: {
+            components: true,
+            pricing: true,
+            item: { unitCategory: true },
+          },
+          commission: { transactions: true },
+        },
+      });
+      const byId = new Map(details.map((o) => [o.id, o]));
+      for (const order of batch) {
+        const detail = byId.get(order.id);
+        if (!detail)
+          throw new ConflictException(
+            'Order changed while preparing statement',
+          );
+        order.orderItems = detail.orderItems;
+        order.commission = detail.commission;
+      }
+    }
+    return statements(orders, start, end, names, (o) =>
+      this.reports.customerEconomics(o),
+    );
   }
 
   @Get('customer-financials')

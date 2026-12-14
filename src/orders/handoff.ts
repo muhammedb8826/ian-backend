@@ -9,7 +9,7 @@ import {CreditTerm} from '../enums/credit-term.enum';
 import {canStartDesign,canDeliver,requiredPercentForCreditTerm} from '../common/credit-term.util';
 
 export type Staff={id:string;roles:string;permissions?:string[]};
-export type Handoff={customerId:string;request?:string;proforma?:string;released?:boolean;confirmed?:boolean;history:{actor:string;role:string;action:string;at:string}[]};
+export type Handoff={receiptActors?:Record<string,string>; dueDates?:{date:string;at:string;actor:string}[];customerId:string;request?:string;proforma?:string;released?:boolean;confirmed?:boolean;history:{actor:string;role:string;action:string;at:string}[]};
 export function allow(user:Staff,...roles:string[]){
  if(!user?.id||!['ADMIN',...roles].includes(user.roles))throw new ForbiddenException('This action belongs to '+roles.join(' or '));
 }
@@ -118,7 +118,11 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  if(status!=='Paid'||amount!==cents(old.amount)||row.paymentMethod!==old.paymentMethod||row.reference!==old.reference)throw new ConflictException('Posted receipts cannot be edited');
  }else{
  await requirePaymentMethod(m,row.paymentMethod);
- await m.save(PaymentTransaction,{id:old?.id,paymentTermId:term.id,date,amount:amount/100,paymentMethod:row.paymentMethod,status,reference:row.reference?.trim()||old?.reference||order.series+'-'+(existing.length+(++added)),description:row.description||''});
+ const saved=await m.save(PaymentTransaction,{id:old?.id,paymentTermId:term.id,date,amount:amount/100,paymentMethod:row.paymentMethod,status,reference:row.reference?.trim()||old?.reference||order.series+'-'+(existing.length+(++added)),description:row.description||''});
+ if(status==='Paid'){
+   order.handoff??={customerId:order.customerId,history:[]};
+   (order.handoff.receiptActors??={})[saved.id]=user.id;
+ }
  }
  if(status==='Paid')paid+=amount;
  }

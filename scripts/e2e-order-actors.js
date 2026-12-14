@@ -469,6 +469,26 @@ async function run() {
         assert.equal(customer.total, 920);
         assert.equal(customer.balance, 230);
         assert.equal(customer.credit, 230);
+        const period = 'reports/statements?start=' + date + '&end=' + date;
+        const schedule = 'reports/receivables/' + order.id + '/due-date';
+        const agreement = {date: later, customerId, version: ''};
+        await call(O, 'get', period, undefined, true);
+        await call(O, 'put', schedule, agreement, true);
+        await call(F, 'put', schedule, agreement);
+        await call(F, 'put', schedule, agreement, true);
+        const opening = (await call(F,'get',period))[0];
+        assert.equal(opening.billed,920);
+        assert.equal(opening.revenue,800);
+        const pnl = await call(F,'get','reports/company-profit?startDate='+date+'&endDate='+date+'&page=1&limit=2');
+        assert.equal(pnl.summary.totalSales, opening.revenue);
+        assert.equal(pnl.summary.totalGrandTotal, opening.billed);
+        assert.equal(pnl.summary.contributionProfit, opening.profit);
+        assert.equal(pnl.orders.length,2);
+        assert.equal(pnl.pagination.totalItems,4);
+        assert.equal(opening.collected,690);
+        assert.equal(opening.closing,230);
+        assert.equal(opening.invoices.find(i=>i.id===order.id).due,later);
+        assert.equal(opening.invoices.find(i=>i.id===order.id).bucket,'Current');
         const jobs = async (balance) =>
           (await call(F, 'get', 'payment-terms/credit/jobs?balance=' + balance))
             .jobs;
@@ -506,6 +526,13 @@ async function run() {
         const statement = (await call(F, 'get', report))[0];
         assert.equal(statement.paid, 920);
         assert.equal(statement.balance, 0);
+        const closed = (await call(F,'get',period))[0];
+        assert.equal(closed.closing,0);
+        assert.equal(closed.ledger.at(-1).balance,0);
+        assert.equal(closed.collected,920);
+        assert.ok(closed.invoices.every(i=>i.difference===0));
+        assert.ok(closed.ledger.some(e=>e.method==='Test Wallet'&&e.officer==='finance@example.com'));
+        console.log('Statement, due dates and officer attribution passed');
         const settled = await state();
         assert.equal(settled.status, 'Delivered');
         assert.equal(settled.handoff.confirmed, true);

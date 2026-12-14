@@ -1,3 +1,4 @@
+import { businessDay } from './statement';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
@@ -112,22 +113,25 @@ export class ReportsService {
   async getCompanyProfitReport(query: CompanyProfitReportRequest) {
     const filters = this.normalizeFilters(query);
 
-    // Keep joins lean — component trees made this report hang under load.
     const queryBuilder = this.orderRepository
       .createQueryBuilder('order')
       .leftJoinAndSelect('order.customer', 'customer')
       .leftJoinAndSelect('order.salesPartner', 'salesPartner')
       .leftJoinAndSelect('order.orderItems', 'orderItems')
       .leftJoinAndSelect('orderItems.item', 'item')
+      .leftJoinAndSelect('item.unitCategory', 'category')
       .leftJoinAndSelect('orderItems.service', 'service')
       .leftJoinAndSelect('orderItems.nonStockService', 'nonStockService')
       .leftJoinAndSelect('orderItems.pricing', 'pricing')
+      .leftJoinAndSelect('orderItems.components', 'component')
       .leftJoinAndSelect('order.commission', 'commission')
       .leftJoinAndSelect('commission.transactions', 'commissionTransactions')
       .orderBy('order.orderDate', 'DESC')
       .addOrderBy('order.createdAt', 'DESC')
       .addOrderBy('order.id', 'DESC');
 
+    queryBuilder.andWhere('order.adminApproval = true')
+      .andWhere('order.status NOT IN (:...excluded)', { excluded: ['Cancelled','Canceled','Void','Rejected'] });
     this.applyFilters(queryBuilder, filters);
 
     const orders = await queryBuilder.getMany();
@@ -347,9 +351,9 @@ export class ReportsService {
     }
 
     if (filters.explicitRange) {
-      queryBuilder.andWhere('order.orderDate BETWEEN :startDate AND :endDate', {
+      queryBuilder.andWhere('order.orderDate >= :startDate AND order.orderDate < :endDate', {
         startDate: filters.explicitRange.start,
-        endDate: filters.explicitRange.end,
+        endDate: new Date(filters.explicitRange.end.getTime() + 1),
       });
     }
   }
@@ -599,11 +603,7 @@ export class ReportsService {
   }
 
   private getOrderItemCost(orderItem: OrderItems): number {
-    // Prefer the stored line cost (already includes BOM when saved).
     const storedCost = this.toNumber(orderItem.totalCost);
-    if (storedCost > 0) {
-      return storedCost;
-    }
 
     const componentsCost = (orderItem.components ?? []).reduce(
       (sum, component) => sum + this.toNumber(component.totalCost),
@@ -623,7 +623,12 @@ export class ReportsService {
       const pricingHeight = this.toNumber(pricing.height);
       const hasSizing = pricingWidth > 0 && pricingHeight > 0;
 
-      if (hasSizing) {
+      // Older constant-size lines stored unit * price without the area divisor.
+      // Keep other historical costs intact when the price catalog changes.
+      const rawCost = unit * costPrice;
+      const legacy = Math.abs(storedCost - rawCost) <= Math.max(0.00001, Math.abs(rawCost) * 1e-7);
+      if (storedCost > 0 && !(legacy && hasSizing && orderItem.item?.unitCategory?.constant !== false)) return storedCost;
+      if (hasSizing && orderItem.item?.unitCategory?.constant !== false) {
         return (unit * costPrice) / (pricingWidth * pricingHeight);
       }
 
@@ -653,6 +658,13 @@ export class ReportsService {
     }
 
     return 0;
+  }
+
+  customerEconomics(order: Order) {
+    const lines = this.aggregateItems(order.orderItems ?? []);
+    const revenue = this.getOrderNetSales(order, lines.totalSales);
+    const commission = this.getRecognizedCommission(order.commission ?? []);
+    return { revenue, cost: lines.totalCost, commission };
   }
 
   private getOrderNetSales(order: Order, fallbackSales: number): number {
@@ -887,19 +899,11 @@ export class ReportsService {
       );
     }
 
-    const [, year, month, day] = match;
-
-    return new Date(
-      Date.UTC(
-        Number(year),
-        Number(month) - 1,
-        Number(day),
-        endOfDay ? 23 : 0,
-        endOfDay ? 59 : 0,
-        endOfDay ? 59 : 0,
-        endOfDay ? 999 : 0,
-      ),
-    );
+    const start = new Date(value + 'T00:00:00+03:00');
+    if (!Number.isFinite(start.getTime()) || businessDay(start) !== value) {
+      throw new BadRequestException('Invalid report date');
+    }
+    return new Date(start.getTime() + (endOfDay ? 86400000 - 1 : 0));
   }
 
   private getInclusiveDayCount(startDate: string, endDate: string): number {
@@ -910,11 +914,7 @@ export class ReportsService {
   }
 
   private formatDateKey(value: Date | string): string {
-    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
-      return value.slice(0, 10);
-    }
-
-    return new Date(value).toISOString().slice(0, 10);
+    return businessDay(new Date(value));
   }
 
   private toNumber(value: unknown): number {
