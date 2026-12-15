@@ -45,7 +45,7 @@ export function authorizedQuantity(order:Order,line:OrderItems){
   const limits=order.handoff.deliveryLimits;
   return limits ? Number(limits[line.id]||0) : ready(line);
 }
-function needsConfirmation(order:Order,line:OrderItems){
+export function needsConfirmation(order:Order,line:OrderItems){
   return ready(line)>Math.max(authorizedQuantity(order,line),Number(line.quantityDelivered)||0)+1e-9;
 }
 
@@ -63,6 +63,10 @@ export function financeAction(order: Order, lines: OrderItems[], sign: boolean, 
     throw new ConflictException(order.handoff.confirmed?'Delivery already confirmed for all ready quantities':'Finish production and QC for at least one unit');
   }
   return 'confirm';
+}
+export const READY_FOR_DELIVERY = 'Ready for Delivery';
+export function awaitingPickup(order: Order, line: OrderItems) {
+ return authorizedQuantity(order,line) > Number(line.quantityDelivered || 0) + 1e-9;
 }
 export function requireRelease(order:Order,delivery=false){
  checkCustomer(order,order.customerId);
@@ -83,7 +87,7 @@ export function nextDepartment(order:Order,lines:OrderItems[]=[]){
  const allDelivered=items.every(l=>qty(l.quantityDelivered)>=qty(l.quantity)-1e-9);
  if(allDelivered)return 'Done';
  if(items.some(l=>needsConfirmation(order,l)))return 'Finance (Gate 2)';
- if(items.some(l=>authorizedQuantity(order,l)>qty(l.quantityDelivered)+1e-9))return 'Reception (Delivery)';
+ if(items.some(l=>awaitingPickup(order,l)))return 'Reception (Delivery)';
  const needsDesign=items.some(l=>['Received','Rejected'].includes(l.status));
  if(needsDesign)return 'Design';
 
@@ -153,6 +157,7 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  if(action==='release')order.handoff.released=true;
  if(action==='confirm'){
    order.handoff.confirmed=true;
+   order.status=READY_FOR_DELIVERY;
    order.handoff.deliveryLimits=Object.fromEntries(lines.map(line=>[line.id,ready(line)]));
    order.handoff.history[order.handoff.history.length-1].action+=' / cumulative release '+JSON.stringify(order.handoff.deliveryLimits);
  }

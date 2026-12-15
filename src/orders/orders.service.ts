@@ -1,3 +1,4 @@
+import {workflowNotifications} from './notifications';
 import { convertStock } from '../stock-conversion';
 import {requirePaymentMethod} from '../common/payment-method';
 import {productionStatuses,allow,record,checkCustomer,saveFinance,nextDepartment,Staff} from './handoff';
@@ -168,8 +169,7 @@ export class OrdersService {
   async finance(id:string,body:any,user:Staff){return this.dataSource.transaction(m=>saveFinance(m,id,body,user))}
  async create(createOrderDto: CreateOrderDto,user:Staff,proformaId?:string) {
  allow(user,'RECEPTION');
- const request=createOrderDto.internalNote?.trim();
- if(!proformaId&&!request)throw new BadRequestException('Record the customer request or convert an accepted proforma');
+ if(!proformaId)throw new BadRequestException('Create and accept a proforma before converting it to an order.');
  const terms=Array.isArray(createOrderDto.paymentTerm)?createOrderDto.paymentTerm[0]:createOrderDto.paymentTerm;
  if(terms?.transactions?.some(t=>Number(t.amount)>0))throw new BadRequestException('Finance records payment after approval');
  if(!(Number(createOrderDto.grandTotal)>0))throw new BadRequestException('Order total must be positive');
@@ -263,11 +263,11 @@ export class OrdersService {
       }
 
       // Only the existing conversion path can carry approval into a new order.
- const [quote]=proformaId?await queryRunner.query("SELECT series,customerId,status,pricesLocked,approvedBy,convertedOrderId,grandTotal FROM proforma_invoices WHERE id=? FOR UPDATE",[proformaId]):[];
- if(proformaId&&(!quote||quote.status!=='Accepted'||!quote.pricesLocked||quote.convertedOrderId||quote.customerId!==customer.id||quote.series!==createOrderDto.series||Math.abs(quote.grandTotal-createOrderDto.grandTotal)>.01))throw new ConflictException('Proforma changed or already converted. Refresh the order.');
+ const [quote]=await queryRunner.query("SELECT series,customerId,status,pricesLocked,approvedBy,convertedOrderId,grandTotal FROM proforma_invoices WHERE id=? FOR UPDATE",[proformaId]);
+ if(!quote||quote.status!=='Accepted'||!quote.pricesLocked||quote.convertedOrderId||quote.customerId!==customer.id||quote.series!==createOrderDto.series||Math.abs(quote.grandTotal-createOrderDto.grandTotal)>.01)throw new ConflictException('Proforma changed or already converted. Refresh the order.');
  if(!customer.phone?.trim())throw new BadRequestException('Representative contact required');
  this.validateOrderDates(createOrderDto.orderDate, createOrderDto.deliveryDate);
- const handoff:import('./handoff').Handoff={customerId:customer.id,request:quote?undefined:request,proforma:proformaId,history:[]};
+ const handoff:import('./handoff').Handoff={customerId:customer.id,proforma:proformaId,history:[]};
  
       const order = this.orderRepository.create({
         series:createOrderDto.series,handoff,
@@ -282,14 +282,14 @@ export class OrdersService {
         totalQuantity: parseFloat((createOrderDto.totalQuantity || 0).toString()),
         internalNote: createOrderDto.internalNote,
         fileNames: createOrderDto.fileNames || [],
-        adminApproval:!!quote,
+        adminApproval:true,
         salesPartnersId: createOrderDto.salesPartner?.id,
       });
 
-      record(order,user,quote?'Converted accepted proforma '+quote.series:'Registered customer request');
+      record(order,user,'Converted accepted proforma '+quote.series);
  if(quote?.approvedBy)record(order,{id:quote.approvedBy,roles:'SUPERVISOR'},'Approval carried from proforma');
  const savedOrder = await queryRunner.manager.save(Order, order);
- if(quote)await queryRunner.query("UPDATE proforma_invoices SET convertedOrderId=?,convertedAt=NOW(),status='Converted' WHERE id=?",[savedOrder.id,proformaId]);
+ await queryRunner.query("UPDATE proforma_invoices SET convertedOrderId=?,convertedAt=NOW(),status='Converted' WHERE id=?",[savedOrder.id,proformaId]);
 
       // Create order items with calculated totalCost and sales
       const orderItems = await Promise.all(orderItemsWithResolvedComponents.map(async ({ item, resolvedComponents }) => {
@@ -347,7 +347,7 @@ export class OrdersService {
           discount: parseFloat((item.discount || 0).toString()),
           level: parseFloat((item.level || 0).toString()),
           totalAmount: parseFloat((item.totalAmount || 0).toString()),
-          adminApproval:!!quote,
+          adminApproval:true,
           uomId: item.uomId,
           quantity: quantity,
           unitPrice: parseFloat((item.unitPrice || 0).toString()),
@@ -538,6 +538,10 @@ export class OrdersService {
       total,
       grandTotalSum,
     };
+  }
+
+  notifications(user:Staff) {
+    return workflowNotifications(this.orderRepository.manager,user);
   }
 
   async findAllOrders(user: Staff) {

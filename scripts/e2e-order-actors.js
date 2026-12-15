@@ -93,7 +93,7 @@ async function run() {
       O = 'OPERATOR',
       W = 'STORE_REPRESENTATIVE',
       A = 'ADMIN';
-    for (const roles of [R, S, F, D, O, W, A]) {
+    for (const roles of [R, S, F, D, O, W, A, 'PURCHASER', 'USER']) {
       const roleId = await add('rbac_role', {
         code: roles,
         name: roles,
@@ -253,7 +253,16 @@ async function run() {
           true,
         );
       }
+      await call(R,'post','orders',{...quote,orderItems:[line],orderDate:date,deliveryDate:later,internalNote:'Walk in',adminApproval:true},true);
       const pi = await call(R, 'post', 'proforma-invoices', quote);
+      const notice = async (role,title,expected=true,series=pi.series) => {
+        const rows=await call(role,'get','orders/notifications');
+        assert.equal(rows.some(row=>row.series===series && row.title.includes(title)),expected,role+' '+title+' '+JSON.stringify(rows));
+      };
+      await notice(S,'Review proforma');
+      await notice(A,'Review proforma');
+      assert.deepEqual(await call('USER','get','orders/notifications'),[]);
+      await notice(D,'Review proforma',false);
       assert.equal(pi.series, 'PI-'+String(['advance_30','advance_50','full_payment','full_credit'].indexOf(creditTerm)+1).padStart(4,'0')+'-'+date.slice(0,4));
       assert.equal(pi.deliveryDate ?? null, null);
       assert.equal(pi.fileNames?.length ?? 0, 0);
@@ -267,8 +276,12 @@ async function run() {
       await call(S, 'post', path + 'approve', {});
       await call(R, 'post', path + 'send', {});
       await call(R, 'post', path + 'accept', {});
+      await notice(R,'Convert to order');
       const { order } = await call(R, 'post', path + 'convert-to-order', {});
       assert.equal(order.series, pi.series);
+      await notice(F,'Gate 1');
+      await notice(D,'Design',false);
+      await notice(R,'Convert to order',false);
       await call(R, 'post', path + 'convert-to-order', {}, true);
       const job = 'orders/' + order.id,
         item = 'order-items/' + order.orderItems[0].id;
@@ -313,12 +326,15 @@ async function run() {
       await sign();
       finance.transactions = (await state()).paymentTerm[0].transactions;
       await sign(true);
+      await notice(D,'Design');
       await call(D, 'patch', item, design);
+      await notice(D,'Design',false);
       assert.equal((await state()).nextDepartment, 'Production');
       const queue = async () =>
         (await call(O, 'get', 'orders/all')).find((job) => job.id === order.id);
       const details = () => call(O, 'get', 'order-items/' + order.id);
       if (creditTerm === 'advance_30') {
+        await notice(O,'Production',false);
         assert.equal(await queue(), undefined);
         assert.equal((await details()).length, 0);
       }
@@ -348,11 +364,16 @@ async function run() {
       });
       assert.equal(await stock(), initial);
       const issue = 'sale-items/' + sale.saleItems[0].id;
+      await notice(O,'Production');
+      await notice(S,'Review stock request',true,sale.series);
+      await call(S,'patch',issue,{...request,status:'Approved'});
+      await notice(W,'Issue materials',true,sale.series);
       await call(W, 'patch', issue, { ...request, status: 'Stocked-out' });
       assert.equal(await stock(), initial - 2);
       await call(R, 'post', item + '/record-print', { mode: 'ALL' }, true);
       if(split)await call(O,'post',item+'/record-print',{mode:'CUSTOM',quantity:1});
       else await print();
+      await notice(S,'Quality control');
       const daily = 'reports/operator-day?day=' + date;
       await call(F, 'get', daily, undefined, true);
       const activity = await call(O, 'get', daily);
@@ -387,6 +408,8 @@ async function run() {
         });
       await qc();
       if(!split)await qc();
+      await notice(F,'Gate 2');
+      await notice(R,'Ready for delivery',false);
       assert.equal((await state()).nextDepartment, 'Finance (Gate 2)');
       const deliver = (role, deny) =>
         call(
@@ -415,6 +438,10 @@ async function run() {
       await deliver(D, true);
       await deliver(W, true);
       assert.equal((await state()).nextDepartment, 'Reception (Delivery)');
+      assert.equal((await state()).status,'Ready for Delivery');
+      assert.equal((await call(R,'get','orders?status=Ready%20for%20Delivery&limit=10')).total,1);
+      await notice(R,'Ready for delivery');
+      await notice(F,'Gate 2',false);
       const notes = 'reports/delivery-notes/' + order.id;
       assert.equal((await call(R, 'get', notes)).length, 0);
       await call(O, 'get', notes, undefined, true);
@@ -428,6 +455,7 @@ async function run() {
       if(split){
         assert.equal((await state()).nextDepartment,'Production');
         assert.equal((await state()).status,'Partially Delivered');
+        await notice(R,'Ready for delivery',false);
         assert.equal((await call(F,'get','orders?status=Partially%20Delivered')).total,1);
         await call(R,'post',item+'/record-delivery',{additionalQuantity:1},true);
         assert.equal((await queue()).orderItems[0].status,'Until Delivery');
@@ -456,6 +484,7 @@ async function run() {
       assert.equal((await call(R, 'get', notes)).length, 2);
       const final = await state();
       assert.equal(final.status, 'Delivered');
+      await notice(R,'Ready for delivery',false);
       assert.equal(final.handoff.history.at(-1).actor, ids[R]);
       assert.equal(final.handoff.confirmed, true);
       assert.equal(
@@ -584,9 +613,14 @@ async function run() {
         await call(A,'post','payment-methods/account',bank);
         await call(A,'post','payment-methods/account',bank,true);
         const vendorId=await add('vendors',{fullName:'Sample supplier',phone:'0990000000'});
-        const buy=(paymentMethod,series)=>call(A,'post','purchases',{vendorId,series,status:'Purchased',paymentMethod,reference:series,amount:200,totalAmount:200,orderDate:date,totalQuantity:2,purchaseItems:[{...line,status:'Purchased',amount:200}]});
-        await buy(bank.code,'PO-1');
+        const buy=(paymentMethod,series)=>call('PURCHASER','post','purchases',{vendorId,series,status:'Purchased',paymentMethod,reference:series,amount:200,totalAmount:200,orderDate:date,totalQuantity:2,purchaseItems:[{...line,status:'Purchased',amount:200}]});
+        const cashPurchase=await buy(bank.code,'PO-1');
+        await notice(F,'Approve purchase',true,'PO-1');
+        await call(F,'patch','purchase-items/'+cashPurchase.purchaseItems[0].id,{status:'Returned'});
+        await notice('PURCHASER','Revise returned purchase',true,'PO-1');
         const onCredit=await buy('supplier-credit','PO-2');
+        await call(F,'patch','purchase-items/'+onCredit.purchaseItems[0].id,{status:'Approved'});
+        await notice(W,'Receive purchase',true,'PO-2');
         const balanceOf=async()=> (await ledger()).accounts.find(a=>a.code===bank.code).balance;
         assert.equal(await balanceOf(),350);
         const payment={code:bank.code,kind:'Supplier payment',purchaseId:onCredit.id,amount:90,reference:'Supplier-1'};

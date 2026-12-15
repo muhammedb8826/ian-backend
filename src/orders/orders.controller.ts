@@ -17,6 +17,12 @@ export class OrdersController {
   finance(@Param('id') id:string,@Body() body:any,@Req() req){
     return this.ordersService.finance(id,body,{...req.user,permissions:req.permissionCodes})
   }
+  @Get('notifications')
+  @RequirePermissions('account.manage','orders.read','proformas.read','purchases.read','store_requests.read')
+  notifications(@Req() req) {
+    return this.ordersService.notifications({...req.user,permissions:req.permissionCodes});
+  }
+
   @Get()
   async findAll(
     @Query('page') page: number = 1,

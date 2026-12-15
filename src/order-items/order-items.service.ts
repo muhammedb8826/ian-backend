@@ -1,6 +1,6 @@
 import { convertStock } from '../stock-conversion';
 import { consumption, roundUnits } from '../stock-units';
-import {authorizedQuantity,productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
+import {awaitingPickup,READY_FOR_DELIVERY,authorizedQuantity,productionStatuses,Staff,record,allowPerm,requireRelease} from '../orders/handoff';
 import {EntityManager, QueryRunner} from 'typeorm';
 import {User} from '../entities/user.entity';
 import {Customer} from '../entities/customer.entity';
@@ -719,7 +719,11 @@ export class OrderItemsService {
 
     let newOrderStatus = 'Processing'; // Default status
 
-    if (!allDelivered && orderItems.some(item => Number(item.quantityDelivered)>0)) {
+    const order = await (queryRunner?.manager ?? this.orderRepository.manager)
+      .findOneOrFail(Order,{where:{id:orderId}});
+    if (!allDelivered && orderItems.some(item=>awaitingPickup(order,item))) {
+      newOrderStatus=READY_FOR_DELIVERY;
+    } else if (!allDelivered && orderItems.some(item => Number(item.quantityDelivered)>0)) {
       newOrderStatus='Partially Delivered';
     } else if (allReceived) {
       newOrderStatus = 'Pending';
