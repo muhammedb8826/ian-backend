@@ -137,6 +137,8 @@ async function run() {
       const {StockUnits1795000000000}=require('../src/migrations/1795000000000-StockUnits');
       await runner.query('ALTER TABLE operator_stock MODIFY quantity INT NOT NULL');
       await new StockUnits1795000000000().up(runner);
+      const {CustomerCredit1796000000000}=require('../src/migrations/1796000000000-CustomerCredit');
+      await new CustomerCredit1796000000000().up(runner);
       await accountsMigration.down(runner);
       await accountsMigration.up(runner);
       const deliveryRoles = async () =>
@@ -203,6 +205,14 @@ async function run() {
       isDiscounted: false,
       discount: 0,
     };
+    const facility='customers/'+customerId+'/credit';
+    const limit=(actor,amount,deny=false)=>call(actor,'patch',facility,{limit:amount},deny);
+    await limit(R,100,true);
+    await limit(S,100001,true);
+    await limit(A,300001,true);
+    await limit(S,100000);
+    await limit(A,300000);
+    await limit(S,500,true);
     if (process.argv.includes('--units')) {
       return await require('./audit-units')({
         db,repo,add,call,ids,customerId,machineId,unitCategoryId,uomId,itemId,
@@ -277,7 +287,13 @@ async function run() {
       await call(R, 'post', path + 'send', {});
       await call(R, 'post', path + 'accept', {});
       await notice(R,'Convert to order');
+      if(split){
+        await limit(A,229);
+        await call(R,'post',path+'convert-to-order',{},true);
+        await limit(S,230);
+      }
       const { order } = await call(R, 'post', path + 'convert-to-order', {});
+      if(split)assert.deepEqual(await call(S,'get',facility),{limit:230,used:230,available:0});
       assert.equal(order.series, pi.series);
       await notice(F,'Gate 1');
       await notice(D,'Design',false);
@@ -599,6 +615,7 @@ async function run() {
         assert.equal(settled.handoff.confirmed, true);
         assert.equal(settled.paymentTerm[0].transactions.length, 2);
         assert.equal(settled.paymentTerm[0].status, 'Fully Paid');
+        assert.equal((await call(S,'get',facility)).available,230);
         await call(A, 'patch', path, { code: 'Test Wallet', active: true });
         console.log(
           'PASS full credit collection, settlement, payment methods and historical receipts',
@@ -740,6 +757,18 @@ async function run() {
           { operatorBlocked: true, repeatDeduction: 0 },
           'Stock issue controls',
         );
+        await limit(S,400);
+        const pendingCredits=concurrent.slice(0,2).map(p=>'proforma-invoices/'+p.id+'/');
+        for(const url of pendingCredits){
+          await call(S,'post',url+'approve',{});
+          await call(R,'post',url+'send',{});
+          await call(R,'post',url+'accept',{});
+        }
+        const attempts=await Promise.all(pendingCredits.map(url=>http(app.getHttpServer())
+          .post('/'+url+'convert-to-order').set('Authorization','Bearer '+tokens[R]).send({})));
+        assert.deepEqual(attempts.map(a=>a.status).sort(),[201,409]);
+        assert.deepEqual(await call(S,'get',facility),{limit:400,used:230,available:170});
+        console.log('PASS concurrent credit orders share one customer limit');
       }
     }
   } finally {

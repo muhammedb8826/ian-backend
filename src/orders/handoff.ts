@@ -1,3 +1,4 @@
+import {checkCredit} from '../customers/credit';
 import {requirePaymentMethod} from '../common/payment-method';
 import {BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
 import {EntityManager} from 'typeorm';
@@ -144,9 +145,11 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
  if(status==='Paid')paid+=amount;
  }
  if(paid>total)throw new ConflictException('Payment exceeds the approved amount');
+ const enteringCredit=term.creditTerm!==body.creditTerm;
  term.creditTerm=body.creditTerm;term.forcePayment=term.creditTerm===CreditTerm.FULL_PAYMENT;
  term.totalAmount=paid/100;term.remainingAmount=(total-paid)/100;
  term.status=paid===total?'Fully Paid':paid?'Partially Paid':'Not Paid';
+ if(enteringCredit || action==='release')await checkCredit(m,order.customerId,term.creditTerm,term.remainingAmount,id);
  await m.save(term);
  if(action==='release'&&!canStartDesign(paid,total,term.creditTerm))
    throw new ConflictException('Requires '+requiredPercentForCreditTerm(term.creditTerm)+'% before design');

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
+import { Req, Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
 import { CustomersService } from './customers.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
@@ -27,6 +27,16 @@ export class CustomersController {
 @Get('all')
   findAllCustomers(@Query('search') search?: string) {
     return this.customersService.findAllCustomers(search);
+  }
+
+  @Get(':id/credit')
+  @RequirePermissions('customers.read')
+  credit(@Param('id') id:string){return this.customersService.credit(id)}
+
+  @Patch(':id/credit')
+  @RequirePermissions('jobs.approve')
+  setCredit(@Param('id') id:string,@Body('limit') limit:number,@Req() req){
+    return this.customersService.setCredit(id,limit,req.user);
   }
 
   @Get(':id')

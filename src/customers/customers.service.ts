@@ -1,3 +1,4 @@
+import {approveCredit,creditSummary} from './credit';
 import {
   BadRequestException,
   ConflictException,
@@ -17,6 +18,11 @@ export class CustomersService {
     @InjectRepository(Customer)
     private customerRepository: Repository<Customer>,
   ) {}
+
+  credit(id:string){return creditSummary(this.customerRepository.manager,id)}
+  setCredit(id:string,amount:number,user:{id:string;roles:string}){
+    return this.customerRepository.manager.transaction('READ COMMITTED',m=>approveCredit(m,id,amount,user));
+  }
 
   async create(createCustomerDto: CreateCustomerDto) {
     const payload = this.normalizeCustomerPayload(createCustomerDto);
@@ -195,14 +201,14 @@ export class CustomersService {
       };
     }
 
-    // Walk-in: company / TIN are not used.
+    // Walk-ins may provide a TIN.
     return {
       customerType: CustomerType.WALK_IN,
       fullName,
       phone,
       email,
       company: null,
-      tin: null,
+      tin: input.tin?.trim() || null,
       address,
       description,
     };

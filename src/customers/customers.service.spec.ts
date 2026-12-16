@@ -34,7 +34,13 @@ describe('CustomersService', () => {
     service = module.get(CustomersService);
   });
 
-  it('creates a walk-in customer without company or TIN', async () => {
+  it('accepts a walk-in without a TIN', async () => {
+    repository.findOne.mockResolvedValue(null);
+    const result=await service.create({fullName:'Walk in',phone:'0911000000'});
+    expect(result.tin).toBeNull();
+  });
+
+  it('creates a walk-in customer with optional TIN', async () => {
     repository.findOne.mockResolvedValue(null);
 
     const result = await service.create({
@@ -42,7 +48,7 @@ describe('CustomersService', () => {
       fullName: 'Abebe Kebede',
       phone: '0911000001',
       company: 'Should Be Cleared',
-      tin: 'TIN-SHOULD-CLEAR',
+      tin: '0012345678',
     });
 
     expect(repository.save).toHaveBeenCalledWith(
@@ -51,7 +57,7 @@ describe('CustomersService', () => {
         fullName: 'Abebe Kebede',
         phone: '0911000001',
         company: null,
-        tin: null,
+        tin: '0012345678',
         address: '',
       }),
     );

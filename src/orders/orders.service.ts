@@ -1,3 +1,4 @@
+import {checkCredit} from '../customers/credit';
 import {workflowNotifications} from './notifications';
 import { convertStock } from '../stock-conversion';
 import {requirePaymentMethod} from '../common/payment-method';
@@ -166,7 +167,7 @@ export class OrdersService {
     );
   }
 
-  async finance(id:string,body:any,user:Staff){return this.dataSource.transaction(m=>saveFinance(m,id,body,user))}
+  async finance(id:string,body:any,user:Staff){return this.dataSource.transaction('READ COMMITTED',m=>saveFinance(m,id,body,user))}
  async create(createOrderDto: CreateOrderDto,user:Staff,proformaId?:string) {
  allow(user,'RECEPTION');
  if(!proformaId)throw new BadRequestException('Create and accept a proforma before converting it to an order.');
@@ -248,7 +249,7 @@ export class OrdersService {
 
       const queryRunner = this.dataSource.createQueryRunner();
       await queryRunner.connect();
-      await queryRunner.startTransaction();
+      await queryRunner.startTransaction('READ COMMITTED');
 
     try {
       // Validate pricingId for each orderItem
@@ -269,6 +270,9 @@ export class OrdersService {
  this.validateOrderDates(createOrderDto.orderDate, createOrderDto.deliveryDate);
  const handoff:import('./handoff').Handoff={customerId:customer.id,proforma:proformaId,history:[]};
  
+      // Lock the customer before inserting an order takes a shared foreign-key lock.
+      const creditTerm=this.resolveCreditTerm(terms,customer.customerType);
+      await checkCredit(queryRunner.manager,customer.id,creditTerm,Number(createOrderDto.grandTotal));
       const order = this.orderRepository.create({
         series:createOrderDto.series,handoff,
         customerId: createOrderDto.customerId,
@@ -388,7 +392,7 @@ export class OrdersService {
       // Stock reduction is now handled when status changes to "Printed" in the order items service
       // Removed stock reduction from order creation
 
-      const creditTerm=this.resolveCreditTerm(terms,customer.customerType);
+
  await queryRunner.manager.save(PaymentTerm,{orderId:savedOrder.id,totalAmount:0,remainingAmount:order.grandTotal,status:'Not Paid',creditTerm,forcePayment:creditTerm===CreditTerm.FULL_PAYMENT});
 
       // Create commission if provided
@@ -673,7 +677,7 @@ export class OrdersService {
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
-    await queryRunner.startTransaction();
+    await queryRunner.startTransaction('READ COMMITTED');
 
     try {
       const current=await queryRunner.manager.findOneOrFail(Order,{where:{id},lock:{mode:'pessimistic_write'}});
@@ -862,6 +866,8 @@ export class OrdersService {
       }
 
       // Commercial edits never replace payment history.
+ if(Number(orderData.grandTotal)>Number(current.grandTotal))
+   await checkCredit(queryRunner.manager,current.customerId,term.creditTerm,Number(orderData.grandTotal)-Number(term.totalAmount),id);
  await queryRunner.manager.update(PaymentTerm,term.id,{remainingAmount:Number(orderData.grandTotal)-Number(term.totalAmount)});
       // Handle commission
       if (commission) {
@@ -939,7 +945,7 @@ export class OrdersService {
   async remove(id: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
-    await queryRunner.startTransaction();
+    await queryRunner.startTransaction('READ COMMITTED');
 
     try {
       const order = await this.orderRepository.findOne({ 
