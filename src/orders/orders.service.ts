@@ -22,6 +22,7 @@ import { UnitCategory } from 'src/entities/unit-category.entity';
 import { OrderItemComponent } from 'src/entities/order-item-component.entity';
 import { Customer } from 'src/entities/customer.entity';
 import { CreateOrderItemComponentDto } from 'src/order-items/dto/create-order-item-component.dto';
+import { PricingService } from 'src/pricing/pricing.service';
 import { BomService } from 'src/bom/bom.service';
 import { CreditTerm } from 'src/enums/credit-term.enum';
 import { CustomerType } from 'src/enums/customer-type.enum';
@@ -85,6 +86,7 @@ export class OrdersService {
     @InjectRepository(Customer)
     private readonly customerRepository: Repository<Customer>,
     private readonly bomService: BomService,
+    private readonly pricingCosts: PricingService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -338,7 +340,8 @@ export class OrdersService {
           }
         }
 
-        const totalCost = resolvedComponents?.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0;
+        const totalCost = await this.pricingCosts.orderCost(queryRunner.manager,item,
+          resolvedComponents?.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
 
         return this.orderItemsRepository.create({
           orderId: savedOrder.id,
@@ -793,8 +796,10 @@ export class OrdersService {
           }
         }
 
-        const totalCost =
-          costComponents && costComponents.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0;
+        const totalCost = await this.pricingCosts.orderCost(queryRunner.manager,item,
+          costComponents && costComponents.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
+        if (!approve && existingOrderItem && (Number(item.unitPrice)!==Number(existingOrderItem.unitPrice) || Number(item.totalAmount)!==Number(existingOrderItem.totalAmount)))
+          throw new ConflictException('Only an admin or supervisor can override an order price');
 
         if (item.id) {
           // Update existing order item
@@ -819,7 +824,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            sales: salesResult.sales || 0,
+            sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
           if (item.components !== undefined) {
@@ -854,7 +859,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            sales: salesResult.sales || 0,
+            sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
           const components = this.buildOrderItemComponents(savedOrderItem.id, componentsToPersist ?? []);

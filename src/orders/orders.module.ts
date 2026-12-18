@@ -15,11 +15,13 @@ import { UOM } from 'src/entities/uom.entity';
 import { UnitCategory } from 'src/entities/unit-category.entity';
 import { OrderItemComponent } from 'src/entities/order-item-component.entity';
 import { Customer } from 'src/entities/customer.entity';
+import { PricingModule } from 'src/pricing/pricing.module';
 import { BomModule } from 'src/bom/bom.module';
 
 @Module({
   imports: [
     BomModule,
+    PricingModule,
     TypeOrmModule.forFeature([
       Order, 
       Pricing, 

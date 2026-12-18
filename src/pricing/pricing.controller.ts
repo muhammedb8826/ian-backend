@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseUUIDPipe } from '@nestjs/common';
+import {allow} from '../orders/handoff';
+import { Req, Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseUUIDPipe } from '@nestjs/common';
 import { PricingService } from './pricing.service';
 import { CreatePricingDto } from './dto/create-pricing.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
@@ -7,6 +8,20 @@ import { RequirePermissions } from '../decorators';
 @RequirePermissions('settings.manage')
 export class PricingController {
   constructor(private readonly pricingService: PricingService) {}
+
+  @RequirePermissions('catalog.read','items.read','services.read','jobs.approve','settings.manage')
+  @Get(':id/production-cost')
+  productionCost(@Req() req,@Param('id',new ParseUUIDPipe()) id:string,@Query() query:Record<string,string>){
+    allow(req.user,'SUPERVISOR');
+    return this.pricingService.productionCost(id,query);
+  }
+
+  @RequirePermissions('catalog.read','items.read','services.read','jobs.approve','settings.manage')
+  @Patch(':id/production-cost')
+  saveProductionCost(@Req() req,@Param('id',new ParseUUIDPipe()) id:string,@Body('rules') rules:unknown){
+    allow(req.user);
+    return this.pricingService.saveProductionCost(id,rules,req.user.id);
+  }
 
   @Post()
   create(@Body() createPricingDto: CreatePricingDto) {

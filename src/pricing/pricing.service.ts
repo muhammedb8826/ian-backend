@@ -1,3 +1,6 @@
+import {EntityManager} from 'typeorm';
+import {convertStock} from '../stock-conversion';
+import {estimate, validateRules} from './production-cost';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, ILike, Repository } from 'typeorm';
@@ -10,6 +13,7 @@ import { Item } from 'src/entities/item.entity';
 export type StandardCostLineSource = 'bom_line_standard' | 'pricing' | 'purchase_price';
 
 export type StandardCostPreviewLine = {
+  name:string;
   componentItemId: string;
   quantityPerUnit: number;
   width?: number | null;
@@ -101,6 +105,7 @@ export class PricingService {
     const bom = await this.itemBomRepository
       .createQueryBuilder('bom')
       .leftJoinAndSelect('bom.lines', 'line')
+      .leftJoinAndSelect('line.componentItem','component')
       .where('bom.itemId = :itemId', { itemId })
       .andWhere('bom.isActive = :active', { active: true })
       .orderBy('line.sortOrder', 'ASC')
@@ -160,6 +165,7 @@ export class PricingService {
       }
 
       lines.push({
+        name:line.componentItem?.name || line.componentItemId,
         componentItemId: line.componentItemId,
         quantityPerUnit,
         width: hasArea ? w : null,
@@ -178,6 +184,48 @@ export class PricingService {
       lines,
       warnings: [...new Set(warnings)],
     };
+  }
+
+  async saveProductionCost(id:string,input:unknown,actor:string){
+    const rules=validateRules(input);
+    await this.pricingRepository.findOneByOrFail({id});
+    await this.pricingRepository.query('INSERT INTO production_costs (pricingId,rules,updatedBy) VALUES (?,?,?) ON DUPLICATE KEY UPDATE rules=VALUES(rules),updatedBy=VALUES(updatedBy)',[id,JSON.stringify(rules),actor]);
+    return {rules};
+  }
+
+  async orderCost(manager:EntityManager, item:{pricingId?:string;itemId:string;serviceId?:string;nonStockServiceId?:string;quantity:unknown;width?:unknown;height?:unknown;uomId:string}, fallback:number){
+    if(!item.pricingId)return fallback;
+    const service = new PricingService(manager.getRepository(Pricing),manager.getRepository(ItemBom),manager.getRepository(Item));
+    const rules=await service.loadRules(item.pricingId);
+    if(!rules.length)return fallback;
+    const preview=await service.productionCost(item.pricingId,{
+      quantity:String(item.quantity),width:String(item.width||0),height:String(item.height||0),uomId:item.uomId,
+      itemId:item.itemId,serviceId:item.nonStockServiceId||item.serviceId
+    },rules);
+    return preview.total;
+  }
+
+  private async loadRules(id:string){
+    const [record]=await this.pricingRepository.query('SELECT rules FROM production_costs WHERE pricingId=?',[id]);
+    return validateRules(typeof record?.rules==='string'?JSON.parse(record.rules):record?.rules??[]);
+  }
+
+  async productionCost(id:string,q:Record<string,string>,configured?:ReturnType<typeof validateRules>){
+    const price=await this.pricingRepository.findOneByOrFail({id});
+    const rules=configured??await this.loadRules(id);
+    if((q.itemId&&price.itemId!==q.itemId)||(q.serviceId&&q.serviceId!==(price.isNonStockService?price.nonStockServiceId:price.serviceId)))throw new ConflictException('Choose matching item and service pricing');
+    const bom=await this.standardCostPreview(price.itemId,price.isNonStockService?price.nonStockServiceId:price.serviceId,price.isNonStockService);
+    const materials=bom.lines.map(l=>({name:l.name,cost:l.extendedCost}));
+    const width=Number(q.width||0),height=Number(q.height||0);
+    const area=Number(price.width)*Number(price.height);
+    const pieces=Number(q.quantity??1);
+    const setup=q.quantity===undefined;
+    const units=q.uomId?(await convertStock(this.pricingRepository.manager,{itemId:price.itemId,uomId:q.uomId,quantity:pieces},{width,height})).unit:Number(q.unit??1);
+    const output=units/(width>0&&height>0&&area>0?area:1);
+    const scale=width>0&&height>0?Math.sqrt(units/(pieces*width*height)):1;
+    if(setup&&rules.some(r=>r.basis==='perimeter')&&!area)bom.warnings.push('Edge costs use a 1 x 1 example here. Line estimates use entered dimensions.');
+    const preview=estimate(rules,materials,output,pieces,setup?Number(price.width)||1:width*scale,setup?Number(price.height)||1:height*scale);
+    return {...preview,rules,warnings:bom.warnings};
   }
 
   private roundMoney(value: number, decimals: number): number {

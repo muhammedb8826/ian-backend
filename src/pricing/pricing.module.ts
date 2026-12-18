@@ -10,6 +10,7 @@ import { Item } from 'src/entities/item.entity';
   imports: [TypeOrmModule.forFeature([Pricing, ItemBom, Item])],
   controllers: [PricingController],
   providers: [PricingService],
+  exports: [PricingService],
 })
 
 export class PricingModule {}
