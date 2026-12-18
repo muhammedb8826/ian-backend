@@ -139,6 +139,8 @@ async function run() {
       await new StockUnits1795000000000().up(runner);
       const {CustomerCredit1796000000000}=require('../src/migrations/1796000000000-CustomerCredit');
       await new CustomerCredit1796000000000().up(runner);
+      const {CreditLevels1797000000000}=require('../src/migrations/1797000000000-CreditLevels');
+      await new CreditLevels1797000000000().up(runner);
       await accountsMigration.down(runner);
       await accountsMigration.up(runner);
       const deliveryRoles = async () =>
@@ -197,8 +199,8 @@ async function run() {
       baseUomId: uomId,
       quantity: 2,
       unit: 2,
-      unitPrice: 100,
-      listUnitPrice: 100,
+      unitPrice: 200,
+      listUnitPrice: 200,
       totalAmount: 200,
       level: 1,
       description: 'Print',
@@ -206,7 +208,13 @@ async function run() {
       discount: 0,
     };
     const facility='customers/'+customerId+'/credit';
-    const limit=(actor,amount,deny=false)=>call(actor,'patch',facility,{limit:amount},deny);
+    const levels='customers/credit-levels';
+    const levelIds={};
+    const makeLevel=(amount,blocked=false)=>call(A,'post',levels,{id:levelIds[amount],name:'Level '+amount,limit:amount,blocked});
+    await call(S,'post',levels,{name:'No',limit:1,blocked:false},true);
+    await call(A,'post',levels,{name:'Too much',limit:300001,blocked:false},true);
+    for(const amount of [100,100001,100000,300000,500,229,230,400])levelIds[amount]=(await makeLevel(amount)).id;
+    const limit=(actor,amount,deny=false)=>call(actor,'patch',facility,{levelId:levelIds[amount]??99999},deny);
     await limit(R,100,true);
     await limit(S,100001,true);
     await limit(A,300001,true);
@@ -264,7 +272,12 @@ async function run() {
         );
       }
       await call(R,'post','orders',{...quote,orderItems:[line],orderDate:date,deliveryDate:later,internalNote:'Walk in',adminApproval:true},true);
+      const reduced={...quote,items:[{...line,unitPrice:150,listUnitPrice:1,totalAmount:150}]};
+      await call(R,'post','proforma-invoices',reduced,true);
       const pi = await call(R, 'post', 'proforma-invoices', quote);
+      await call(R,'patch','proforma-invoices/'+pi.id,reduced,true);
+      await call(S,'patch','proforma-invoices/'+pi.id,reduced);
+      await call(A,'patch','proforma-invoices/'+pi.id,quote);
       const notice = async (role,title,expected=true,series=pi.series) => {
         const rows=await call(role,'get','orders/notifications');
         assert.equal(rows.some(row=>row.series===series && row.title.includes(title)),expected,role+' '+title+' '+JSON.stringify(rows));
@@ -291,10 +304,18 @@ async function run() {
         await limit(A,229);
         await call(R,'post',path+'convert-to-order',{},true);
         await limit(S,230);
+        await call(A,'post',levels,{id:levelIds[230],name:'Level 230',limit:215,blocked:false});
+        assert.equal((await call(S,'get',facility)).available,215);
+        await makeLevel(230,true);
+        await limit(S,400,true);
+        assert.equal((await call(S,'get',facility)).available,0);
+        await call(R,'post',path+'convert-to-order',{},true);
+        await makeLevel(230,false);
       }
       const { order } = await call(R, 'post', path + 'convert-to-order', {});
-      if(split)assert.deepEqual(await call(S,'get',facility),{limit:230,used:230,available:0});
+      if(split)assert.deepEqual(await call(S,'get',facility),{levelId:levelIds[230],level:'Level 230',blocked:false,limit:230,used:230,available:0});
       assert.equal(order.series, pi.series);
+      assert.equal(order.orderItems[0].description,'Print');
       await notice(F,'Gate 1');
       await notice(D,'Design',false);
       await notice(R,'Convert to order',false);
@@ -767,7 +788,7 @@ async function run() {
         const attempts=await Promise.all(pendingCredits.map(url=>http(app.getHttpServer())
           .post('/'+url+'convert-to-order').set('Authorization','Bearer '+tokens[R]).send({})));
         assert.deepEqual(attempts.map(a=>a.status).sort(),[201,409]);
-        assert.deepEqual(await call(S,'get',facility),{limit:400,used:230,available:170});
+        assert.deepEqual(await call(S,'get',facility),{levelId:levelIds[400],level:'Level 400',blocked:false,limit:400,used:230,available:170});
         console.log('PASS concurrent credit orders share one customer limit');
       }
     }

@@ -1,4 +1,4 @@
-import {approveCredit,creditSummary} from './credit';
+import {saveLevel,approveCredit,creditSummary} from './credit';
 import {
   BadRequestException,
   ConflictException,
@@ -19,6 +19,8 @@ export class CustomersService {
     private customerRepository: Repository<Customer>,
   ) {}
 
+  levels(){return this.customerRepository.query('SELECT id,name,amount AS creditLimit,blocked FROM credit_levels ORDER BY amount,name')}
+  saveLevel(body:Parameters<typeof saveLevel>[1],actor:Parameters<typeof saveLevel>[2]){return saveLevel(this.customerRepository.manager,body,actor)}
   credit(id:string){return creditSummary(this.customerRepository.manager,id)}
   setCredit(id:string,amount:number,user:{id:string;roles:string}){
     return this.customerRepository.manager.transaction('READ COMMITTED',m=>approveCredit(m,id,amount,user));

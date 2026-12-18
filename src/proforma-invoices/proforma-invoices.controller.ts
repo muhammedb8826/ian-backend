@@ -26,8 +26,8 @@ export class ProformaInvoicesController {
 
   @RequirePermissions('proformas.create')
   @Post()
-  create(@Body() dto: CreateProformaInvoiceDto) {
-    return this.proformaInvoicesService.create(dto);
+  create(@Body() dto: CreateProformaInvoiceDto,@Req() req) {
+    return this.proformaInvoicesService.create(dto,req.user.roles);
   }
 
   @Get()
@@ -48,8 +48,8 @@ export class ProformaInvoicesController {
 
   @RequirePermissions('proformas.update')
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateProformaInvoiceDto) {
-    return this.proformaInvoicesService.update(id, dto);
+  update(@Param('id') id: string, @Body() dto: UpdateProformaInvoiceDto,@Req() req) {
+    return this.proformaInvoicesService.update(id, dto,req.user.roles);
   }
 
   @RequirePermissions('proformas.delete')

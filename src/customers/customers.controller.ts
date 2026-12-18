@@ -29,13 +29,20 @@ export class CustomersController {
     return this.customersService.findAllCustomers(search);
   }
 
+  @Get('credit-levels')
+  @RequirePermissions('customers.read')
+  levels(){return this.customersService.levels()}
+  @Post('credit-levels')
+  @RequirePermissions('jobs.approve')
+  saveLevel(@Body() body:any,@Req() req){return this.customersService.saveLevel(body,req.user)}
+
   @Get(':id/credit')
   @RequirePermissions('customers.read')
   credit(@Param('id') id:string){return this.customersService.credit(id)}
 
   @Patch(':id/credit')
   @RequirePermissions('jobs.approve')
-  setCredit(@Param('id') id:string,@Body('limit') limit:number,@Req() req){
+  setCredit(@Param('id') id:string,@Body('levelId') limit:number|null,@Req() req){
     return this.customersService.setCredit(id,limit,req.user);
   }
 

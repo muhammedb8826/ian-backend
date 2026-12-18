@@ -1,3 +1,5 @@
+import {convertStock} from '../stock-conversion';
+import {ForbiddenException} from '@nestjs/common';
 import { proformaPeriod } from './proforma-period';
 import {
   BadRequestException,
@@ -148,41 +150,38 @@ export class ProformaInvoicesService {
     return Math.abs(quoted - list) > PRICE_EPSILON;
   }
 
-  private async resolveLinePricing(item: CreateProformaInvoiceItemDto) {
-    const quotedUnitPrice = parseFloat((item.unitPrice || 0).toString());
-    let listUnitPrice =
-      item.listUnitPrice != null
-        ? parseFloat(item.listUnitPrice.toString())
-        : NaN;
+  private async resolveLinePricing(item:CreateProformaInvoiceItemDto,role:string){
+    const price=await this.pricingRepository.findOne({where:{id:item.pricingId}});
+    if(!price || price.itemId!==item.itemId || (item.isNonStockService ? !item.nonStockServiceId || price.nonStockServiceId!==item.nonStockServiceId : !item.serviceId || price.serviceId!==item.serviceId))
+      throw new BadRequestException('Choose catalog pricing for this material and service');
+    const {unit}=await convertStock(this.dataSource.manager,item,item);
+    const area=Number(price.width)*Number(price.height);
+    const divider=Number(item.width)>0 && Number(item.height)>0 && area>0 ? area:1;
+    const listUnitPrice=Number((unit*Number(price.sellingPrice)/divider).toFixed(2));
+    const quotedUnitPrice=Number(item.unitPrice);
+    const total=Number(item.totalAmount);
+    if(![listUnitPrice,quotedUnitPrice,total].every(n=>Number.isFinite(n)&&n>0))
+      throw new BadRequestException('Enter a valid positive quote price');
+    if(!['ADMIN','SUPERVISOR'].includes(role) && Math.min(quotedUnitPrice,total)<listUnitPrice-0.00001)
+      throw new ForbiddenException('Only a supervisor or admin may quote below ETB '+listUnitPrice.toFixed(2));
+    return {quotedUnitPrice,listUnitPrice,isPriceOverridden:this.isOverridden(quotedUnitPrice,listUnitPrice)};
+  }
 
-    // Treat missing or explicit 0 as "resolve from catalog" (UI often sends 0)
-    if (Number.isNaN(listUnitPrice) || listUnitPrice <= 0) {
-      const pricing = await this.pricingRepository.findOne({
-        where: { id: item.pricingId },
-      });
-      const catalog = pricing
-        ? parseFloat((pricing.sellingPrice || 0).toString())
-        : 0;
-      listUnitPrice =
-        catalog > 0 ? catalog : quotedUnitPrice > 0 ? quotedUnitPrice : 0;
-    }
-
-    const isPriceOverridden =
-      item.isPriceOverridden != null
-        ? !!item.isPriceOverridden
-        : this.isOverridden(quotedUnitPrice, listUnitPrice);
-
-    return { quotedUnitPrice, listUnitPrice, isPriceOverridden };
+  private checkTotals(items:{totalAmount?:unknown}[],subtotal:unknown,tax:unknown,grand:unknown,role:string){
+    if(['ADMIN','SUPERVISOR'].includes(role))return;
+    const sum=items.reduce((n,row)=>n+Number(row.totalAmount),0);
+    if(![sum,Number(subtotal),Number(grand),Number(tax??0)].every(Number.isFinite)||Number(tax??0)<0||Number(subtotal)+0.005<sum||Number(grand)+0.005<sum+Number(tax??0))
+      throw new BadRequestException('Quote totals cannot discount the line amounts');
   }
 
   private async mapItems(
     proformaId: string,
-    items: CreateProformaInvoiceItemDto[],
+    items: CreateProformaInvoiceItemDto[],role:string,
   ) {
     return Promise.all(
       items.map(async (item) => {
         const { quotedUnitPrice, listUnitPrice, isPriceOverridden } =
-          await this.resolveLinePricing(item);
+          await this.resolveLinePricing(item,role);
 
         return this.proformaItemRepository.create({
           proformaInvoiceId: proformaId,
@@ -255,11 +254,12 @@ export class ProformaInvoicesService {
     }
   }
 
-  async create(dto: CreateProformaInvoiceDto) {
+  async create(dto: CreateProformaInvoiceDto,role='') {
     if (!dto.customerId) {
       throw new BadRequestException('Customer ID is required');
     }
     this.validateItems(dto.items);
+    this.checkTotals(dto.items,dto.totalAmount,dto.tax,dto.grandTotal,role);
     const period = proformaPeriod(dto.issueDate, dto.validUntil);
 
     const customer = await this.customerRepository.findOne({
@@ -312,7 +312,7 @@ export class ProformaInvoicesService {
       });
 
       const saved = await queryRunner.manager.save(ProformaInvoice, proforma);
-      const items = await this.mapItems(saved.id, dto.items);
+      const items = await this.mapItems(saved.id, dto.items,role);
       await queryRunner.manager.save(ProformaInvoiceItem, items);
       await queryRunner.commitTransaction();
 
@@ -367,9 +367,10 @@ export class ProformaInvoicesService {
     return proforma;
   }
 
-  async update(id: string, dto: UpdateProformaInvoiceDto) {
+  async update(id: string, dto: UpdateProformaInvoiceDto,role='') {
     const existing = await this.findOne(id);
     this.assertEditable(existing);
+    this.checkTotals(dto.items??existing.items,dto.totalAmount??existing.totalAmount,dto.tax??existing.tax,dto.grandTotal??existing.grandTotal,role);
 
     if (dto.items) {
       this.assertPricesEditable(existing);
@@ -422,7 +423,7 @@ export class ProformaInvoicesService {
         await queryRunner.manager.delete(ProformaInvoiceItem, {
           proformaInvoiceId: id,
         });
-        const items = await this.mapItems(id, dto.items);
+        const items = await this.mapItems(id, dto.items,role);
         await queryRunner.manager.save(ProformaInvoiceItem, items);
       }
 
