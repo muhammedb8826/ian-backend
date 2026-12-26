@@ -13,6 +13,7 @@ export async function convertStock(
   manager: EntityManager,
   input: Input,
   dimensions?: { width?: unknown; height?: unknown },
+  purpose?: 'purchase',
 ) {
   if (!input.itemId || !input.uomId)
     throw new ConflictException('Select an item and unit');
@@ -20,6 +21,8 @@ export async function convertStock(
     where: { id: input.itemId },
     relations: { unitCategory: { uoms: true } },
   });
+  if (purpose === 'purchase' && item?.can_be_purchased !== true)
+    throw new ConflictException((item?.name ?? 'This item') + ' cannot be purchased');
   const category = item?.unitCategory;
   const selected = category?.uoms.find((u) => u.id === input.uomId);
   const bases = category?.uoms.filter((u) => u.baseUnit);
@@ -68,5 +71,5 @@ export async function purchaseFields(manager: EntityManager, input: Input) {
     throw new ConflictException(
       'Receive or cancel the purchase line separately',
     );
-  return { ...(await convertStock(manager, input)), status: 'Purchased' };
+  return { ...(await convertStock(manager, input, undefined, 'purchase')), status: 'Purchased' };
 }

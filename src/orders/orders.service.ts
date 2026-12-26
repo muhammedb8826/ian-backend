@@ -1,3 +1,4 @@
+import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
 import {workflowNotifications} from './notifications';
 import { convertStock } from '../stock-conversion';
@@ -255,6 +256,7 @@ export class OrdersService {
 
     try {
       // Validate pricingId for each orderItem
+      await requireSellableLines(queryRunner.manager, createOrderDto.orderItems);
       const orderItemsWithPricing = createOrderDto.orderItems.filter(item => item.pricingId);
       for (const item of orderItemsWithPricing) {
         const pricingExists = await this.pricingRepository.findOne({
@@ -725,6 +727,7 @@ export class OrdersService {
         await queryRunner.manager.delete(OrderItems, { id: In(orderItemsToDelete) });
       }
 
+      await requireSellableLines(queryRunner.manager, orderItems);
       // Upsert order items with calculated totalCost and sales
       for (const item of orderItems) {
         const width = item.width != null ? parseFloat(item.width.toString()) : null;

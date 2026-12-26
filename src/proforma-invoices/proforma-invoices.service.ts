@@ -1,3 +1,4 @@
+import { requireSellableLines } from '../items/eligibility';
 import {convertStock} from '../stock-conversion';
 import {ForbiddenException} from '@nestjs/common';
 import { proformaPeriod } from './proforma-period';
@@ -259,6 +260,7 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Customer ID is required');
     }
     this.validateItems(dto.items);
+    await requireSellableLines(this.dataSource.manager, dto.items);
     this.checkTotals(dto.items,dto.totalAmount,dto.tax,dto.grandTotal,role);
     const period = proformaPeriod(dto.issueDate, dto.validUntil);
 
@@ -370,6 +372,7 @@ export class ProformaInvoicesService {
   async update(id: string, dto: UpdateProformaInvoiceDto,role='') {
     const existing = await this.findOne(id);
     this.assertEditable(existing);
+    await requireSellableLines(this.dataSource.manager, dto.items ?? existing.items);
     this.checkTotals(dto.items??existing.items,dto.totalAmount??existing.totalAmount,dto.tax??existing.tax,dto.grandTotal??existing.grandTotal,role);
 
     if (dto.items) {
@@ -459,6 +462,7 @@ export class ProformaInvoicesService {
     if (!existing.items?.length) {
       throw new BadRequestException('Cannot approve a proforma with no items');
     }
+    await requireSellableLines(this.dataSource.manager, existing.items);
     existing.approvedBy=actor;existing.status = 'Approved';
     existing.pricesLocked = false;
     existing.pricesLockedAt = null;

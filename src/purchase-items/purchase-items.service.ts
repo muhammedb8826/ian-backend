@@ -150,7 +150,8 @@ export class PurchaseItemsService {
         // Receive the saved quantity, even if a stale notification carries old values.
         const quantity =
           next === 'Purchased' ? dto.quantity ?? line.quantity : line.quantity;
-        Object.assign(line, await convertStock(m, { ...line, quantity }));
+        const purpose = next === 'Returned' ? undefined : 'purchase';
+        Object.assign(line, await convertStock(m, { ...line, quantity }, undefined, purpose));
         if (next === 'Purchased' && dto.unitPrice != null)
           line.unitPrice = Number(dto.unitPrice);
         line.amount = Number((line.quantity * line.unitPrice).toFixed(2));
