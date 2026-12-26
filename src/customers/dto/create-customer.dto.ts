@@ -32,9 +32,9 @@ export class CreateCustomerDto {
   @IsString()
   company?: string;
 
-  @IsOptional()
+  @IsNotEmpty()
   @IsString()
-  tin?: string;
+  tin: string;
 
   @IsOptional()
   @IsString()

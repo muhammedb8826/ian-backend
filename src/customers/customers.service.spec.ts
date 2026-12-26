@@ -34,13 +34,12 @@ describe('CustomersService', () => {
     service = module.get(CustomersService);
   });
 
-  it('accepts a walk-in without a TIN', async () => {
+  it.each([CustomerType.WALK_IN, CustomerType.COMPANY])('rejects blank TIN for %s', async customerType => {
     repository.findOne.mockResolvedValue(null);
-    const result=await service.create({fullName:'Walk in',phone:'0911000000'});
-    expect(result.tin).toBeNull();
+    await expect(service.create({customerType,company:'Test',fullName:'Test',phone:'0911000000',tin:'  '})).rejects.toThrow('TIN is required');
   });
 
-  it('creates a walk-in customer with optional TIN', async () => {
+  it('creates a walk-in customer with required TIN', async () => {
     repository.findOne.mockResolvedValue(null);
 
     const result = await service.create({
@@ -71,12 +70,12 @@ describe('CustomersService', () => {
       service.create({
         customerType: CustomerType.COMPANY,
         fullName: 'Sara Contact',
-        phone: '0911000002',
+        phone: '0911000002', tin:'0001234567',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('creates a company customer with company and optional TIN', async () => {
+  it('creates a company customer with company and required TIN', async () => {
     repository.findOne.mockResolvedValue(null);
 
     await service.create({
@@ -103,7 +102,7 @@ describe('CustomersService', () => {
     await expect(
       service.create({
         customerType: CustomerType.WALK_IN,
-        fullName: 'Duplicate',
+        fullName: 'Duplicate', tin:'0001234567',
         phone: '0911000001',
       }),
     ).rejects.toBeInstanceOf(ConflictException);

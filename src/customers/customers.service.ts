@@ -178,6 +178,9 @@ export class CustomersService {
       throw new BadRequestException('Phone number is required');
     }
 
+    const tin = typeof input.tin === 'string' ? input.tin.trim() : '';
+    if (!tin) throw new BadRequestException('TIN is required for all customers');
+
     const email = input.email?.trim() || null;
     // Legacy schema has address as NOT NULL — use empty string when omitted.
     const address = input.address?.trim() || '';
@@ -197,20 +200,19 @@ export class CustomersService {
         phone,
         email,
         company,
-        tin: input.tin?.trim() || null,
+        tin,
         address,
         description,
       };
     }
 
-    // Walk-ins may provide a TIN.
     return {
       customerType: CustomerType.WALK_IN,
       fullName,
       phone,
       email,
       company: null,
-      tin: input.tin?.trim() || null,
+      tin,
       address,
       description,
     };
