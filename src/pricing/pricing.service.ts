@@ -197,12 +197,11 @@ export class PricingService {
     if(!item.pricingId)return fallback;
     const service = new PricingService(manager.getRepository(Pricing),manager.getRepository(ItemBom),manager.getRepository(Item));
     const rules=await service.loadRules(item.pricingId);
-    if(!rules.length)return fallback;
     const preview=await service.productionCost(item.pricingId,{
       quantity:String(item.quantity),width:String(item.width||0),height:String(item.height||0),uomId:item.uomId,
       itemId:item.itemId,serviceId:item.nonStockServiceId||item.serviceId
     },rules);
-    return preview.total;
+    return preview.lines.length ? preview.total : fallback;
   }
 
   private async loadRules(id:string){
@@ -216,6 +215,13 @@ export class PricingService {
     if((q.itemId&&price.itemId!==q.itemId)||(q.serviceId&&q.serviceId!==(price.isNonStockService?price.nonStockServiceId:price.serviceId)))throw new ConflictException('Choose matching item and service pricing');
     const bom=await this.standardCostPreview(price.itemId,price.isNonStockService?price.nonStockServiceId:price.serviceId,price.isNonStockService);
     const materials=bom.lines.map(l=>({name:l.name,cost:l.extendedCost}));
+    if (!materials.length && !rules.length) {
+      const reference = Number(price.costPrice) || Number((await this.itemRepository.findOneBy({id:price.itemId}))?.purchase_price);
+      if (reference > 0) {
+        materials.push({name: Number(price.costPrice) ? 'Catalog cost' : 'Item purchase cost',cost:reference});
+        bom.warnings = ['No BOM or production rates set. Using a reference cost.'];
+      }
+    }
     const width=Number(q.width||0),height=Number(q.height||0);
     const area=Number(price.width)*Number(price.height);
     const pieces=Number(q.quantity??1);

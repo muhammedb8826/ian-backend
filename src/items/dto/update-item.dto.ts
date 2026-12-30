@@ -22,6 +22,5 @@ export class UpdateItemDto extends PartialType(CreateItemDto) {
 
     purchaseUnitOfMeasureId?: string;
     unitOfMeasureId?: string;
-    purchase_price?: number;
     selling_price?: number;
 }

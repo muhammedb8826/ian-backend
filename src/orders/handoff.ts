@@ -157,7 +157,7 @@ export async function saveFinance(m:EntityManager,id:string,body:any,user:Staff)
    throw new ConflictException('Collect the remaining balance before delivery');
  const labels={release:'Verified request and released to design',confirm:'Confirmed for delivery',payment:'Recorded payment'};
  record(order,user,labels[action]+' / '+term.creditTerm+' / ETB '+term.totalAmount+' paid');
- if(action==='release')order.handoff.released=true;
+ if(action==='release'){order.handoff.released=true;order.status='Design';}
  if(action==='confirm'){
    order.handoff.confirmed=true;
    order.status=READY_FOR_DELIVERY;

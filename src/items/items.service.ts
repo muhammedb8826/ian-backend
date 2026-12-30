@@ -41,6 +41,7 @@ export class ItemsService {
     try {
       const item = this.itemRepository.create({
         name: createItemDto.name,
+        purchase_price: createItemDto.purchase_price,
         description: createItemDto.description || '',
         reorder_level: createItemDto.reorder_level || 0,
         initial_stock: createItemDto.initial_stock || 0,

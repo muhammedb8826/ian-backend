@@ -1,6 +1,11 @@
-import { IsBoolean, IsInt, IsOptional, IsString } from "class-validator";
+import { IsNumber, Min, IsBoolean, IsInt, IsOptional, IsString } from "class-validator";
 
 export class CreateItemDto {
+    @IsOptional()
+    @IsNumber()
+    @Min(0)
+    purchase_price?: number;
+
     @IsString()
     name: string;
 

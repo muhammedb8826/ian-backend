@@ -100,6 +100,9 @@ export class OrderItems {
   @Column('float', { default: 0 })
   totalCost: number;
 
+  @Column({ default: false })
+  costCaptured: boolean;
+
   @Column('float', { default: 0 })
   sales: number;
 

@@ -726,7 +726,7 @@ export class OrderItemsService {
     } else if (!allDelivered && orderItems.some(item => Number(item.quantityDelivered)>0)) {
       newOrderStatus='Partially Delivered';
     } else if (allReceived) {
-      newOrderStatus = 'Pending';
+      newOrderStatus = order.handoff?.released ? 'Design' : 'Pending';
     } else if (allPrinted) {
       newOrderStatus = 'Printed';
     } else if (allCompleted) {
@@ -735,6 +735,9 @@ export class OrderItemsService {
       newOrderStatus = 'Delivered';
     }
 
+    if (newOrderStatus === 'Processing' && orderItems.some(line => Number(line.quantityProduced) > 0)) {
+      newOrderStatus = 'In Production';
+    }
     // Update the order status
     await (queryRunner ? queryRunner.manager.update(Order, orderId, {
       status: newOrderStatus,

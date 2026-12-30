@@ -1,8 +1,8 @@
+import { lineCost, lineSales, orderNetSales as netSalesForOrder, recognizedCommission as commissionForOrder } from '../reports/line-values';
 import { businessDay } from './statement';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
-import { Commission } from 'src/entities/commission.entity';
 import { FixedCost } from 'src/entities/fixed-cost.entity';
 import { OrderItems } from 'src/entities/order-item.entity';
 import { Order } from 'src/entities/order.entity';
@@ -468,17 +468,16 @@ export class ReportsService {
 
     const fullAggregate = this.aggregateItems(allItems);
     const includedAggregate = this.aggregateItems(includedItems);
-    const orderNetSales = this.getOrderNetSales(order, fullAggregate.totalSales);
-    const totalSales =
-      itemFilters.length > 0 ? includedAggregate.totalSales : orderNetSales;
+    const orderNetSales = netSalesForOrder(order, fullAggregate.totalSales);
     const scopeShare = this.getScopeShare(
       itemFilters.length > 0,
-      orderNetSales,
+      fullAggregate.totalSales,
       includedAggregate.totalSales,
       fullAggregate.itemCount,
       includedAggregate.itemCount,
     );
-    const recognizedCommission = this.getRecognizedCommission(order.commission ?? []);
+    const totalSales = orderNetSales * scopeShare;
+    const recognizedCommission = commissionForOrder(order.commission ?? []);
     const totalCommission = recognizedCommission * scopeShare;
     const grossProfit = totalSales - includedAggregate.totalCost;
     const contributionProfit = grossProfit - totalCommission;
@@ -562,8 +561,8 @@ export class ReportsService {
 
         summary.itemCount += 1;
         summary.totalQuantity += this.toNumber(orderItem.quantity);
-        summary.totalSales += this.getOrderItemSales(orderItem);
-        summary.totalCost += this.getOrderItemCost(orderItem);
+        summary.totalSales += lineSales(orderItem);
+        summary.totalCost += lineCost(orderItem);
         return summary;
       },
       {
@@ -584,58 +583,6 @@ export class ReportsService {
     );
 
     return aggregate;
-  }
-
-  private getOrderItemSales(orderItem: OrderItems): number {
-    const totalAmount = this.toNumber(orderItem.totalAmount);
-
-    if (totalAmount !== 0) {
-      return totalAmount;
-    }
-
-    const unitPrice = this.toNumber(orderItem.unitPrice);
-
-    if (unitPrice !== 0) {
-      return unitPrice;
-    }
-
-    return this.toNumber(orderItem.sales);
-  }
-
-  private getOrderItemCost(orderItem: OrderItems): number {
-    const storedCost = this.toNumber(orderItem.totalCost);
-
-    const componentsCost = (orderItem.components ?? []).reduce(
-      (sum, component) => sum + this.toNumber(component.totalCost),
-      0,
-    );
-
-    if ((orderItem.components?.length ?? 0) > 0) {
-      return componentsCost;
-    }
-
-    const pricing = orderItem.pricing;
-    const unit = this.toNumber(orderItem.unit);
-
-    if (pricing && unit > 0) {
-      const costPrice = this.toNumber(pricing.costPrice);
-      const pricingWidth = this.toNumber(pricing.width);
-      const pricingHeight = this.toNumber(pricing.height);
-      const hasSizing = pricingWidth > 0 && pricingHeight > 0;
-
-      // Older constant-size lines stored unit * price without the area divisor.
-      // Keep other historical costs intact when the price catalog changes.
-      const rawCost = unit * costPrice;
-      const legacy = Math.abs(storedCost - rawCost) <= Math.max(0.00001, Math.abs(rawCost) * 1e-7);
-      if (storedCost > 0 && !(legacy && hasSizing && orderItem.item?.unitCategory?.constant !== false)) return storedCost;
-      if (hasSizing && orderItem.item?.unitCategory?.constant !== false) {
-        return (unit * costPrice) / (pricingWidth * pricingHeight);
-      }
-
-      return unit * costPrice;
-    }
-
-    return storedCost;
   }
 
   private getScopeShare(
@@ -662,30 +609,9 @@ export class ReportsService {
 
   customerEconomics(order: Order) {
     const lines = this.aggregateItems(order.orderItems ?? []);
-    const revenue = this.getOrderNetSales(order, lines.totalSales);
-    const commission = this.getRecognizedCommission(order.commission ?? []);
+    const revenue = netSalesForOrder(order, lines.totalSales);
+    const commission = commissionForOrder(order.commission ?? []);
     return { revenue, cost: lines.totalCost, commission };
-  }
-
-  private getOrderNetSales(order: Order, fallbackSales: number): number {
-    const totalAmount = this.toNumber(order.totalAmount);
-
-    if (totalAmount > 0) {
-      return totalAmount;
-    }
-
-    const grandTotal = this.toNumber(order.grandTotal);
-    const tax = this.toNumber(order.tax);
-
-    if (grandTotal > 0 && tax >= 0) {
-      const netSales = grandTotal - tax;
-
-      if (netSales > 0) {
-        return netSales;
-      }
-    }
-
-    return fallbackSales;
   }
 
   private getOrderTax(order: Order): number {
@@ -713,28 +639,6 @@ export class ReportsService {
     }
 
     return netSales + tax;
-  }
-
-  private getRecognizedCommission(commissions: Commission[]): number {
-    return commissions.reduce((sum, commission) => {
-      const declaredAmount = this.toNumber(commission.totalAmount);
-      const paidAmount = this.toNumber(commission.paidAmount);
-      const transactionAmount = (commission.transactions ?? []).reduce(
-        (transactionSum, transaction) =>
-          transactionSum + this.toNumber(transaction.amount),
-        0,
-      );
-
-      if (declaredAmount > 0) {
-        return sum + declaredAmount;
-      }
-
-      if (transactionAmount > 0) {
-        return sum + transactionAmount;
-      }
-
-      return sum + paidAmount;
-    }, 0);
   }
 
   private buildDailyBreakdown(

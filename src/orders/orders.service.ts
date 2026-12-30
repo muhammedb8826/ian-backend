@@ -1,3 +1,4 @@
+import { lineCost, allocatedSale } from '../reports/line-values';
 import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
 import {workflowNotifications} from './notifications';
@@ -367,6 +368,7 @@ export class OrdersService {
           unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
           baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
+          costCaptured: true,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
           // unitPrice so converted orders never land with zero revenue.
@@ -827,6 +829,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
+            costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -862,6 +865,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
+            costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -1329,15 +1333,6 @@ export class OrdersService {
     return Number(result?.total || 0);
   }
 
-  // Calculate profit for an order item
-  private async calculateProfit(
-    orderItem: OrderItems,
-    commissionAmount: number = 0
-  ): Promise<number> {
-    const totalDailyFixedCost = await this.getTotalDailyFixedCost();
-    const profit = orderItem.sales - orderItem.totalCost - commissionAmount - totalDailyFixedCost;
-    return Math.max(0, profit); // Ensure profit is not negative
-  }
 
   // Calculate profit for entire order
   async calculateOrderProfit(orderId: string): Promise<{
@@ -1377,16 +1372,9 @@ export class OrdersService {
     const orderItemsProfit = [];
 
     for (const orderItem of order.orderItems) {
-      const sales = orderItem.sales;
-      const cost = orderItem.totalCost;
-      
-      // Calculate commission for this order item (proportional to sales)
-      const orderTotalSales = order.orderItems.reduce((sum, item) => sum + item.sales, 0);
-      const orderTotalCommission = order.commission?.reduce((sum, comm) => 
-        sum + comm.transactions.reduce((tSum, trans) => tSum + trans.amount, 0), 0) || 0;
-      
-      const commissionAmount = orderTotalSales > 0 ? (sales / orderTotalSales) * orderTotalCommission : 0;
-      const profit = await this.calculateProfit(orderItem, commissionAmount);
+      const { sales, commissionAmount } = allocatedSale(order, orderItem);
+        const cost = lineCost(orderItem);
+      const profit = sales - cost - commissionAmount - totalDailyFixedCost / order.orderItems.length;
 
       totalSales += sales;
       totalCost += cost;
@@ -1408,7 +1396,7 @@ export class OrdersService {
       totalCost,
       totalCommission,
       totalDailyFixedCost,
-      totalProfit: Math.max(0, totalProfit),
+      totalProfit: totalProfit,
       orderItemsProfit
     };
   }
@@ -1500,6 +1488,7 @@ export class OrdersService {
       });
     }
 
+    queryBuilder.andWhere('order.adminApproval = true').andWhere('order.status NOT IN (:...excluded)', { excluded: ['Cancelled','Canceled','Void','Rejected'] });
     const orders = await queryBuilder.getMany();
 
     // Calculate total daily fixed cost for the date range
@@ -1531,15 +1520,8 @@ export class OrdersService {
     // Process each order
     for (const order of orders) {
       for (const orderItem of order.orderItems) {
-        const sales = orderItem.sales;
-        const cost = orderItem.totalCost;
-        
-        // Calculate commission for this order item (proportional to sales)
-        const orderTotalSales = order.orderItems.reduce((sum, item) => sum + item.sales, 0);
-        const orderTotalCommission = order.commission?.reduce((sum, comm) => 
-          sum + comm.transactions.reduce((tSum, trans) => tSum + trans.amount, 0), 0) || 0;
-        
-        const commissionAmount = orderTotalSales > 0 ? (sales / orderTotalSales) * orderTotalCommission : 0;
+        const { sales, commissionAmount } = allocatedSale(order, orderItem);
+        const cost = lineCost(orderItem);
         
         // Calculate profit per order item (without fixed cost since we'll distribute it)
         const itemProfit = sales - cost - commissionAmount;
@@ -1557,13 +1539,13 @@ export class OrdersService {
           totalCost: cost,
           commission: commissionAmount,
           fixedCostAllocation: 0, // Will be calculated later
-          profit: Math.max(0, itemProfit),
+          profit: itemProfit,
           profitBreakdown: {
             sales,
             cost,
             commission: commissionAmount,
             fixedCost: 0, // Will be calculated later
-            netProfit: Math.max(0, itemProfit)
+            netProfit: itemProfit
           }
         });
       }
@@ -1571,7 +1553,7 @@ export class OrdersService {
 
     // Distribute the total daily fixed cost proportionally among all order items
     if (orderItemsProfit.length > 0) {
-      const totalProfitBeforeFixedCost = totalSales - totalCost - totalCommission;
+      const totalProfitBeforeFixedCost = orderItemsProfit.reduce((sum, item) => sum + Math.max(0, item.sales - item.totalCost - item.commission), 0);
       
       if (totalProfitBeforeFixedCost > 0) {
         const fixedCostPerProfitUnit = totalDailyFixedCost / totalProfitBeforeFixedCost;
@@ -1583,7 +1565,7 @@ export class OrdersService {
             itemProfitBeforeFixedCost * fixedCostPerProfitUnit : 0;
           
           item.fixedCostAllocation = fixedCostForItem;
-          item.profit = Math.max(0, itemProfitBeforeFixedCost - fixedCostForItem);
+          item.profit = itemProfitBeforeFixedCost - fixedCostForItem;
           item.profitBreakdown.fixedCost = fixedCostForItem;
           item.profitBreakdown.netProfit = item.profit;
         });
@@ -1592,7 +1574,7 @@ export class OrdersService {
         const fixedCostPerItem = totalDailyFixedCost / orderItemsProfit.length;
         orderItemsProfit.forEach(item => {
           item.fixedCostAllocation = fixedCostPerItem;
-          item.profit = Math.max(0, item.sales - item.totalCost - item.commission - fixedCostPerItem);
+          item.profit = item.sales - item.totalCost - item.commission - fixedCostPerItem;
           item.profitBreakdown.fixedCost = fixedCostPerItem;
           item.profitBreakdown.netProfit = item.profit;
         });
@@ -1606,7 +1588,7 @@ export class OrdersService {
       totalCost,
       totalCommission,
       totalDailyFixedCost,
-      totalProfit: Math.max(0, totalProfit),
+      totalProfit: totalProfit,
       numberOfDays,
       ordersCount: orders.length,
       profitBreakdown: {
@@ -1614,7 +1596,7 @@ export class OrdersService {
         totalCost,
         totalCommission,
         totalFixedCost: totalDailyFixedCost,
-        netProfit: Math.max(0, totalProfit)
+        netProfit: totalProfit
       },
       orderItemsProfit
     };
@@ -1733,10 +1715,10 @@ export class OrdersService {
       });
     }
 
+    queryBuilder.andWhere('order.adminApproval = true').andWhere('order.status NOT IN (:...excluded)', { excluded: ['Cancelled','Canceled','Void','Rejected'] });
     const orders = await queryBuilder.getMany();
 
-    // Get the sum of all daily fixed costs
-    const dailyFixedCost = await this.getTotalDailyFixedCost();
+
     
     // Calculate number of days in the date range
     let numberOfDays = 1;
@@ -1747,8 +1729,10 @@ export class OrdersService {
       numberOfDays = Math.ceil(timeDiff / (1000 * 3600 * 24)) + 1; // +1 to include both start and end dates
     }
     
-    // Calculate total fixed cost for the entire period (daily fixed cost × number of days)
-    const totalFixedCostForPeriod = dailyFixedCost * numberOfDays;
+    const totalFixedCostForPeriod = startDate && endDate
+      ? await this.getTotalDailyFixedCostForDateRange(new Date(startDate), new Date(endDate))
+      : 0;
+    const dailyFixedCost = numberOfDays > 0 ? totalFixedCostForPeriod / numberOfDays : 0;
     
     // Remove grouping by date. Just process all orders in descending order by orderDate.
     const allReportData = [];
@@ -1761,26 +1745,13 @@ export class OrdersService {
     // Process each order and its items (orders are already sorted by orderDate DESC)
     for (const order of orders) {
       for (const orderItem of order.orderItems) {
-        const unit = (orderItem.width || 0) * (orderItem.height || 0);
-        const metersquare = unit * orderItem.quantity;
-        const pricing = orderItem.pricing;
-        if (!pricing) continue;
-
-        const componentsCost = (orderItem.components ?? []).reduce((sum, component) => sum + (component.totalCost || 0), 0);
-        const totalCostForItem = (orderItem.components?.length ?? 0) > 0 ? componentsCost : metersquare * (pricing.costPrice || 0);
-        const salesForItem = metersquare * pricing.sellingPrice;
-        
-        const orderTotalSales = order.orderItems.reduce((s, item) => {
-          const itemUnit = (item.width || 0) * (item.height || 0);
-          const itemMetersquare = itemUnit * item.quantity;
-          const itemPricing = item.pricing;
-          return s + (itemMetersquare * (itemPricing?.sellingPrice || 0));
-        }, 0);
-        
-        const orderTotalCommission = order.commission?.reduce((s, comm) => 
-          s + comm.transactions.reduce((tSum, trans) => tSum + trans.amount, 0), 0) || 0;
-        
-        const commissionAmount = orderTotalSales > 0 ? (salesForItem / orderTotalSales) * orderTotalCommission : 0;
+        const quantity = Number(orderItem.quantity);
+        const area = Number(orderItem.width) * Number(orderItem.height);
+        const metersquare = area > 0 ? Number(orderItem.unit) || area * quantity : 0;
+        const unit = metersquare && quantity ? metersquare / quantity : 0;
+        const basis = metersquare || quantity || 1;
+        const totalCostForItem = lineCost(orderItem);
+        const { sales: salesForItem, commissionAmount } = allocatedSale(order, orderItem);
         
         // Profit before fixed costs (no allocation)
         const profitBeforeFixedCost = salesForItem - totalCostForItem - commissionAmount;
@@ -1791,14 +1762,14 @@ export class OrdersService {
           unit: unit,
           quantity: orderItem.quantity,
           metersquare: metersquare,
-          costPrice: pricing.costPrice || 0,
+          costPrice: totalCostForItem / basis,
           totalCost: totalCostForItem,
-          sellingPrice: pricing.sellingPrice,
+          sellingPrice: salesForItem / basis,
           sales: salesForItem,
           commission: commissionAmount,
           dailyFixedCost: 0, // No allocation per item
           dailyFixedCostPerDay: dailyFixedCost, // Daily fixed cost per day
-          profit: Math.max(0, profitBeforeFixedCost), // Profit before fixed costs
+          profit: profitBeforeFixedCost, // Profit before fixed costs
           orderId: order.id,
           itemName: orderItem.item?.name || 'Unknown',
           serviceName: orderItem.service?.name || 'Unknown',
