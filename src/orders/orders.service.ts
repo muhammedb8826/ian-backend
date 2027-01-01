@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
+import { resizeApprovedCosts, quoteMarkup, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
 import { lineCost, allocatedSale } from '../reports/line-values';
 import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
@@ -374,7 +374,7 @@ export class OrdersService {
           unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
           baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+          quoteMarkup: quoteMarkup(item.quoteMarkup), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
           // unitPrice so converted orders never land with zero revenue.
@@ -809,7 +809,13 @@ export class OrdersService {
           }
         }
 
-        const {costOverride,costBreakdown,mergeStandardCost} = resolveCosts(item,user.roles,existingOrderItem);
+        const approved = user.roles==='SUPERVISOR' && existingOrderItem?.costOverride!=null &&
+          existingOrderItem.itemId===item.itemId && item.quoteMarkup!=null
+          ? resizeApprovedCosts(existingOrderItem,
+              (await convertStock(queryRunner.manager,existingOrderItem,existingOrderItem)).unit,
+              stock?.unit ?? (await convertStock(queryRunner.manager,item,item)).unit)
+          : existingOrderItem;
+        const {costOverride,costBreakdown,mergeStandardCost} = resolveCosts(item,user.roles,approved);
         const totalCost = await effectiveLineCost(costOverride,mergeStandardCost,()=> this.pricingCosts.orderCost(queryRunner.manager,item,
           costComponents && costComponents.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0));
         checkMargin(user.roles,item.totalAmount,totalCost,share);
@@ -839,7 +845,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+            quoteMarkup: quoteMarkup(item.quoteMarkup), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -875,7 +881,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+            quoteMarkup: quoteMarkup(item.quoteMarkup), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 

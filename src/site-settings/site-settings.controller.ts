@@ -27,7 +27,7 @@ export class SiteSettingsController {
 
   @Get('stamp')
   @Header('Cache-Control','private, no-store')
-  @RequirePermissions('settings.manage','orders.read','proformas.read','purchases.read','jobs.deliver')
+  @RequirePermissions('settings.manage','orders.read','proformas.read','purchases.read','jobs.deliver','reports.read','jobs.progress','jobs.finish','jobs.approve')
   stamp() {
     return this.siteSettingsService.stamp();
   }

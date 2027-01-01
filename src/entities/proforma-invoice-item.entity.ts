@@ -26,8 +26,8 @@ export class ProformaInvoiceItem {
   @Column({default:false})
   mergeStandardCost?: boolean;
 
-  @Column({type:'decimal',precision:4,scale:2,nullable:true})
-  quoteMargin?: number | null;
+  @Column({type:'decimal',precision:8,scale:2,nullable:true})
+  quoteMarkup?: number | null;
 
   @Column({default:false})
   marginException: boolean;

@@ -32,12 +32,12 @@ export function checkMargin(role: string, amount: unknown, cost: number, share: 
   return below;
 }
 
-export function quoteMargin(value:unknown) {
+export function quoteMarkup(value:unknown) {
   if (value == null || value === '') return null;
-  const margin=Number(value);
-  if (!Number.isFinite(margin) || margin<0 || margin>=100 || Number(margin.toFixed(2))!==margin)
-    throw new BadRequestException('Enter a gross margin between 0 and 99.99%.');
-  return margin;
+  const markup=Number(value);
+  if (!Number.isFinite(markup) || markup<0 || markup>=1000000 || Number(markup.toFixed(2))!==markup)
+    throw new BadRequestException('Enter a markup between 0 and 999999.99%.');
+  return markup;
 }
 
 type CustomCosts = {
@@ -45,6 +45,25 @@ type CustomCosts = {
   costOverride?: number | null;
   costBreakdown?: {name:string;amount:number;quantity?:number;unitCost?:number}[] | null;
 };
+
+// A supervisor may resize an approved breakdown, but cannot change rates or
+// quantities independently of the server-verified change in order size.
+export function resizeApprovedCosts(previous:CustomCosts, original:number, current:number):CustomCosts {
+  if (!(original>0 && current>0 && Number.isFinite(current/original)))
+    throw new BadRequestException('Check the line quantity and units.');
+  if (original===current || previous.costOverride==null) return previous;
+  const ratio=current/original;
+  const costBreakdown=previous.costBreakdown?.map(p=>{
+    const quantity=Math.round((p.quantity??1)*ratio*10000)/10000;
+    const unitCost=p.unitCost??p.amount;
+    const amount=Math.round(Math.round(quantity*10000)*Math.round(unitCost*100)/10000)/100;
+    return {name:p.name,amount,quantity,unitCost};
+  })??null;
+  const costOverride=costBreakdown
+    ? costBreakdown.reduce((sum,p)=>sum+Math.round(p.amount*100),0)/100
+    : Math.round(Number(previous.costOverride)*ratio*100)/100;
+  return {mergeStandardCost:previous.mergeStandardCost,costOverride,costBreakdown};
+}
 
 export function resolveCosts(line: CustomCosts, role:string, previous?:CustomCosts) {
   const mergeStandardCost = line.mergeStandardCost === undefined ? previous?.mergeStandardCost ?? false : line.mergeStandardCost;

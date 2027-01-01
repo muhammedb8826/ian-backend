@@ -1,5 +1,5 @@
 import { PricingService } from '../pricing/pricing.service';
-import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
+import { resizeApprovedCosts, quoteMarkup, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
 import { requireSellableLines } from '../items/eligibility';
 import {convertStock} from '../stock-conversion';
 import {ForbiddenException} from '@nestjs/common';
@@ -168,7 +168,10 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Enter a valid positive quote price');
     if(!['ADMIN','SUPERVISOR'].includes(role) && Math.min(quotedUnitPrice,total)<listUnitPrice-0.00001)
       throw new ForbiddenException('Only a supervisor or admin may quote below ETB '+listUnitPrice.toFixed(2));
-    const {costOverride,costBreakdown,mergeStandardCost} = resolveCosts(item,role,previous);
+    const approved = role==='SUPERVISOR' && previous?.costOverride!=null && item.quoteMarkup!=null
+      ? resizeApprovedCosts(previous,(await convertStock(this.dataSource.manager,previous,previous)).unit,unit)
+      : previous;
+    const {costOverride,costBreakdown,mergeStandardCost} = resolveCosts(item,role,approved);
     const cost = await effectiveLineCost(costOverride,mergeStandardCost,()=> this.pricingCosts.orderCost(this.dataSource.manager,item,
       unit * Number(price.costPrice || 0) / divider));
     const marginException = checkMargin(role,total,cost,share);
@@ -195,7 +198,7 @@ export class ProformaInvoicesService {
           await this.resolveLinePricing(item,role,share,old?.pricingId===item.pricingId ? old : undefined);
 
         return this.proformaItemRepository.create({
-          quoteMargin: quoteMargin(item.quoteMargin), marginException, mergeStandardCost, costBreakdown, costOverride,
+          quoteMarkup: quoteMarkup(item.quoteMarkup), marginException, mergeStandardCost, costBreakdown, costOverride,
           proformaInvoiceId: proformaId,
           itemId: item.itemId,
           serviceId: item.isNonStockService ? null : item.serviceId || null,
@@ -752,7 +755,7 @@ export class ProformaInvoicesService {
           // Preserve quoted unit price; revenue uses sales/totalAmount
           unitPrice: preservedUnit > 0 ? preservedUnit : lineAmount,
           sales: lineAmount,
-          quoteMargin: item.quoteMargin, mergeStandardCost: item.mergeStandardCost, costBreakdown: item.costBreakdown, costOverride: item.costOverride,
+          quoteMarkup: item.quoteMarkup, mergeStandardCost: item.mergeStandardCost, costBreakdown: item.costBreakdown, costOverride: item.costOverride,
           description: item.description,
           isDiscounted: item.isDiscounted,
           status: 'Received',

@@ -2,7 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { join } from 'path';
+import { basename, join } from 'path';
 import { GlobalExceptionFilter } from './common/api-failure';
 
 async function bootstrap() {
@@ -14,6 +14,11 @@ async function bootstrap() {
 
   app.useStaticAssets(join(process.cwd(), 'uploads'), {
     prefix: '/uploads/',
+    // Public logos must be readable by the PDF renderer on the ERP origin.
+    setHeaders(res, file) {
+      if (/^logo-\d+-\d+\.(png|jpe?g|webp|gif|svg)$/i.test(basename(file)))
+        res.setHeader('Access-Control-Allow-Origin', '*');
+    },
   });
 
   // Enable CORS for all origins

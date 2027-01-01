@@ -12,7 +12,7 @@ export class CreateOrderItemDto {
   mergeStandardCost?: boolean;
 
   @IsOptional()
-  quoteMargin?: number | null;
+  quoteMarkup?: number | null;
     id: string;
     orderId: string;
     itemId: string;

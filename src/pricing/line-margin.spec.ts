@@ -1,5 +1,5 @@
 import {describe,it,expect} from '@jest/globals';
-import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
+import { resizeApprovedCosts, quoteMarkup, effectiveLineCost, resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
 
 describe('Sales line margin', () => {
   it.each(['SUPERVISOR','RECEPTION'])('allows exactly 30 percent for %s',role=>{
@@ -58,9 +58,25 @@ it('uses only the selected cost sources and preserves the custom subtotal',async
   await expect(effectiveLineCost(100,true,async()=>0)).rejects.toThrow();
 });
 
-it('keeps a manual price distinct from a zero or fractional target margin',()=>{
-  expect(quoteMargin(null)).toBeNull();
-  expect(quoteMargin('0.00')).toBe(0);
-  expect(quoteMargin('32.45')).toBe(32.45);
-  for (const n of [-1,100,31.001,'abc']) expect(()=>quoteMargin(n)).toThrow();
+it('keeps a manual price distinct from a zero or fractional markup',()=>{
+  expect(quoteMarkup(null)).toBeNull();
+  expect(quoteMarkup('0.00')).toBe(0);
+  expect(quoteMarkup('32.45')).toBe(32.45);
+  for (const n of [-1,1000000,31.001,'abc']) expect(()=>quoteMarkup(n)).toThrow();
+});
+
+it('requires an admin exception for a 30% markup on ETB 20',()=>{
+  expect(quoteMarkup(30)).toBe(30);
+  expect(checkMargin('ADMIN',26,20,1)).toBe(true);
+  expect(()=>checkMargin('SUPERVISOR',26,20,1)).toThrow('28.58');
+  expect(checkMargin('SUPERVISOR',28.58,20,1)).toBe(false);
+});
+
+it('accepts proportional resizing and rejects changing a rate during the resize',()=>{
+  const base=resolveCosts({costBreakdown:[{name:'Ink',quantity:2,unitCost:10,amount:20}],mergeStandardCost:true},'ADMIN');
+  const scaled=resizeApprovedCosts(base,2,5);
+  expect(resolveCosts(scaled,'SUPERVISOR',scaled).costOverride).toBe(50);
+  expect(scaled.costBreakdown[0]).toEqual({name:'Ink',quantity:5,unitCost:10,amount:50});
+  expect(()=>resolveCosts({...scaled,costBreakdown:[{name:'Ink',quantity:5,unitCost:2,amount:10}]},'SUPERVISOR',scaled)).toThrow();
+  expect(resizeApprovedCosts(scaled,5,2)).toEqual(base);
 });

@@ -15,7 +15,7 @@ export class CreateProformaInvoiceItemDto {
   mergeStandardCost?: boolean;
 
   @IsOptional()
-  quoteMargin?: number | null;
+  quoteMarkup?: number | null;
   itemId: string;
   serviceId?: string;
   nonStockServiceId?: string;
