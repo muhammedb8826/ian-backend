@@ -4,6 +4,9 @@ import { CreateOrderItemComponentDto } from "./create-order-item-component.dto";
 export class CreateOrderItemDto {
   @IsOptional()
   costOverride?: number | null;
+
+  @IsOptional()
+  costBreakdown?: {name:string;amount:number}[] | null;
     id: string;
     orderId: string;
     itemId: string;

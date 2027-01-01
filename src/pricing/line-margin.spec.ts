@@ -1,5 +1,5 @@
 import {describe,it,expect} from '@jest/globals';
-import { checkMargin, lineOverride, netShare } from './line-margin';
+import { resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
 
 describe('Sales line margin', () => {
   it.each(['SUPERVISOR','RECEPTION'])('allows exactly 30 percent for %s',role=>{
@@ -22,4 +22,14 @@ describe('Sales line margin', () => {
     expect(()=>checkMargin('SUPERVISOR',100,64,share)).toThrow('30%');
     expect(checkMargin('SUPERVISOR',100,63,share)).toBe(false);
   });
+});
+
+it('replaces the generic amount with the itemized sum and preserves it on conversion',()=>{
+  const costBreakdown=[{name:'Ink',amount:20.12},{name:'Labor',amount:32.15}];
+  const saved=resolveCosts({costOverride:1,costBreakdown},'ADMIN');
+  expect(saved.costOverride).toBe(52.27);
+  expect(resolveCosts(saved,'RECEPTION',saved)).toEqual(saved);
+  expect(()=>resolveCosts({costBreakdown:[{name:'Other',amount:52.27}]},'SUPERVISOR',saved)).toThrow();
+  expect(()=>resolveCosts({costBreakdown:[{name:'Ink',amount:-2}]},'ADMIN')).toThrow();
+  expect(resolveCosts({costBreakdown:null,costOverride:null},'ADMIN',saved).costOverride).toBeNull();
 });

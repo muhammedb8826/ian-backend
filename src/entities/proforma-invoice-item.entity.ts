@@ -20,6 +20,9 @@ export class ProformaInvoiceItem {
   @Column({ type: 'decimal', precision: 16, scale: 2, nullable: true })
   costOverride: number | null;
 
+  @Column({type:'simple-json',nullable:true})
+  costBreakdown?: {name:string;amount:number}[] | null;
+
   @Column({default:false})
   marginException: boolean;
   @PrimaryGeneratedColumn('uuid')

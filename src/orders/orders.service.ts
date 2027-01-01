@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { lineOverride, checkMargin, netShare } from '../pricing/line-margin';
+import { resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
 import { lineCost, allocatedSale } from '../reports/line-values';
 import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
@@ -346,7 +346,7 @@ export class OrdersService {
         }
 
         // Conversion uses the locked, server-loaded proforma, including admin exceptions.
-        const costOverride = lineOverride(item.costOverride, user.roles, proformaId ? item.costOverride : null);
+        const {costOverride,costBreakdown} = resolveCosts(item,user.roles,item);
         const totalCost = costOverride ?? await this.pricingCosts.orderCost(queryRunner.manager,item,
           resolvedComponents?.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
 
@@ -374,7 +374,7 @@ export class OrdersService {
           unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
           baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          costOverride, costCaptured: true,
+          costBreakdown, costOverride, costCaptured: true,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
           // unitPrice so converted orders never land with zero revenue.
@@ -809,7 +809,7 @@ export class OrdersService {
           }
         }
 
-        const costOverride = lineOverride(item.costOverride,user.roles,existingOrderItem?.costOverride);
+        const {costOverride,costBreakdown} = resolveCosts(item,user.roles,existingOrderItem);
         const totalCost = costOverride ?? await this.pricingCosts.orderCost(queryRunner.manager,item,
           costComponents && costComponents.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
         checkMargin(user.roles,item.totalAmount,totalCost,share);
@@ -839,7 +839,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            costOverride, costCaptured: true,
+            costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -875,7 +875,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            costOverride, costCaptured: true,
+            costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 

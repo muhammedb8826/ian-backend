@@ -7,6 +7,9 @@ export class CreateProformaInvoiceItemDto {
 
   @IsOptional()
   costOverride?: number | null;
+
+  @IsOptional()
+  costBreakdown?: {name:string;amount:number}[] | null;
   itemId: string;
   serviceId?: string;
   nonStockServiceId?: string;
