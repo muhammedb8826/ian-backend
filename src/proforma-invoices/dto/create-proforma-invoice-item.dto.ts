@@ -2,6 +2,11 @@ import { IsOptional } from 'class-validator';
 import { CreateOrderItemComponentDto } from 'src/order-items/dto/create-order-item-component.dto';
 
 export class CreateProformaInvoiceItemDto {
+  @IsOptional()
+  id?: string;
+
+  @IsOptional()
+  costOverride?: number | null;
   itemId: string;
   serviceId?: string;
   nonStockServiceId?: string;

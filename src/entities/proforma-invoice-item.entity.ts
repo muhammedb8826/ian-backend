@@ -17,6 +17,11 @@ import { ProformaInvoice } from './proforma-invoice.entity';
 
 @Entity('proforma_invoice_items')
 export class ProformaInvoiceItem {
+  @Column({ type: 'decimal', precision: 16, scale: 2, nullable: true })
+  costOverride: number | null;
+
+  @Column({default:false})
+  marginException: boolean;
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

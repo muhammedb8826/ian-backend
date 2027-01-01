@@ -1,3 +1,5 @@
+import { PricingService } from '../pricing/pricing.service';
+import { lineOverride, checkMargin, netShare } from '../pricing/line-margin';
 import { requireSellableLines } from '../items/eligibility';
 import {convertStock} from '../stock-conversion';
 import {ForbiddenException} from '@nestjs/common';
@@ -46,6 +48,7 @@ const PRICE_EPSILON = 0.0001;
 @Injectable()
 export class ProformaInvoicesService {
   constructor(
+    private readonly pricingCosts: PricingService,
     @InjectRepository(ProformaInvoice)
     private readonly proformaRepository: Repository<ProformaInvoice>,
     @InjectRepository(ProformaInvoiceItem)
@@ -151,7 +154,7 @@ export class ProformaInvoicesService {
     return Math.abs(quoted - list) > PRICE_EPSILON;
   }
 
-  private async resolveLinePricing(item:CreateProformaInvoiceItemDto,role:string){
+  private async resolveLinePricing(item:CreateProformaInvoiceItemDto,role:string,share:number,previous?:ProformaInvoiceItem){
     const price=await this.pricingRepository.findOne({where:{id:item.pricingId}});
     if(!price || price.itemId!==item.itemId || (item.isNonStockService ? !item.nonStockServiceId || price.nonStockServiceId!==item.nonStockServiceId : !item.serviceId || price.serviceId!==item.serviceId))
       throw new BadRequestException('Choose catalog pricing for this material and service');
@@ -165,7 +168,11 @@ export class ProformaInvoicesService {
       throw new BadRequestException('Enter a valid positive quote price');
     if(!['ADMIN','SUPERVISOR'].includes(role) && Math.min(quotedUnitPrice,total)<listUnitPrice-0.00001)
       throw new ForbiddenException('Only a supervisor or admin may quote below ETB '+listUnitPrice.toFixed(2));
-    return {quotedUnitPrice,listUnitPrice,isPriceOverridden:this.isOverridden(quotedUnitPrice,listUnitPrice)};
+    const costOverride = lineOverride(item.costOverride,role,previous?.costOverride);
+    const cost = costOverride ?? await this.pricingCosts.orderCost(this.dataSource.manager,item,
+      unit * Number(price.costPrice || 0) / divider);
+    const marginException = checkMargin(role,total,cost,share);
+    return {marginException,costOverride,quotedUnitPrice,listUnitPrice,isPriceOverridden:this.isOverridden(quotedUnitPrice,listUnitPrice)};
   }
 
   private checkTotals(items:{totalAmount?:unknown}[],subtotal:unknown,tax:unknown,grand:unknown,role:string){
@@ -177,14 +184,18 @@ export class ProformaInvoicesService {
 
   private async mapItems(
     proformaId: string,
-    items: CreateProformaInvoiceItemDto[],role:string,
+    items: CreateProformaInvoiceItemDto[],role:string,share:number,previous:ProformaInvoiceItem[]=[],
   ) {
+    const originals = new Map(previous.map(line=>[line.id,line]));
     return Promise.all(
       items.map(async (item) => {
-        const { quotedUnitPrice, listUnitPrice, isPriceOverridden } =
-          await this.resolveLinePricing(item,role);
+        const old = originals.get(item.id);
+        originals.delete(item.id);
+        const { marginException, costOverride, quotedUnitPrice, listUnitPrice, isPriceOverridden } =
+          await this.resolveLinePricing(item,role,share,old?.pricingId===item.pricingId ? old : undefined);
 
         return this.proformaItemRepository.create({
+          marginException, costOverride,
           proformaInvoiceId: proformaId,
           itemId: item.itemId,
           serviceId: item.isNonStockService ? null : item.serviceId || null,
@@ -314,7 +325,7 @@ export class ProformaInvoicesService {
       });
 
       const saved = await queryRunner.manager.save(ProformaInvoice, proforma);
-      const items = await this.mapItems(saved.id, dto.items,role);
+      const items = await this.mapItems(saved.id, dto.items,role,netShare(dto.items,dto.grandTotal,dto.tax));
       await queryRunner.manager.save(ProformaInvoiceItem, items);
       await queryRunner.commitTransaction();
 
@@ -373,6 +384,8 @@ export class ProformaInvoicesService {
     const existing = await this.findOne(id);
     this.assertEditable(existing);
     await requireSellableLines(this.dataSource.manager, dto.items ?? existing.items);
+    if(!dto.items && role !== 'ADMIN' && (Number(dto.grandTotal??existing.grandTotal)-Number(dto.tax??existing.tax) < Number(existing.grandTotal)-Number(existing.tax)))
+      throw new BadRequestException('Include the quote lines to recheck margins.');
     this.checkTotals(dto.items??existing.items,dto.totalAmount??existing.totalAmount,dto.tax??existing.tax,dto.grandTotal??existing.grandTotal,role);
 
     if (dto.items) {
@@ -426,7 +439,7 @@ export class ProformaInvoicesService {
         await queryRunner.manager.delete(ProformaInvoiceItem, {
           proformaInvoiceId: id,
         });
-        const items = await this.mapItems(id, dto.items,role);
+        const items = await this.mapItems(id, dto.items,role,netShare(dto.items,dto.grandTotal??existing.grandTotal,dto.tax??existing.tax),existing.items);
         await queryRunner.manager.save(ProformaInvoiceItem, items);
       }
 
@@ -739,6 +752,7 @@ export class ProformaInvoicesService {
           // Preserve quoted unit price; revenue uses sales/totalAmount
           unitPrice: preservedUnit > 0 ? preservedUnit : lineAmount,
           sales: lineAmount,
+          costOverride: item.costOverride,
           description: item.description,
           isDiscounted: item.isDiscounted,
           status: 'Received',
@@ -759,7 +773,7 @@ export class ProformaInvoicesService {
       } as any,
     };
 
-    const order = await this.ordersService.create(createOrderDto,user,proforma.id);
+    const order = await this.ordersService.create(createOrderDto,user,proforma.id,proforma.items.map(line=>line.marginException));
 
     return {
       proforma: await this.findOne(id),

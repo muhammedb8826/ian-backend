@@ -2,6 +2,8 @@ import { IsOptional } from "class-validator";
 import { CreateOrderItemComponentDto } from "./create-order-item-component.dto";
 
 export class CreateOrderItemDto {
+  @IsOptional()
+  costOverride?: number | null;
     id: string;
     orderId: string;
     itemId: string;

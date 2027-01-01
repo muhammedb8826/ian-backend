@@ -12,6 +12,8 @@ import { OrderItemEvent } from './order-item-event.entity';
 
 @Entity('order_items')
 export class OrderItems {
+  @Column({ type: 'decimal', precision: 16, scale: 2, nullable: true })
+  costOverride: number | null;
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

@@ -44,6 +44,18 @@ export class SiteSettingsService {
     return this.siteSettingsRepository.save(created);
   }
 
+  async stamp() {
+    const {id} = await this.getOrCreate();
+    const row = await this.siteSettingsRepository.findOne({where:{id},select:['id','stampData']});
+    return {stamp: row?.stampData ?? null};
+  }
+
+  async setStamp(stampData: string | null) {
+    const {id} = await this.getOrCreate();
+    await this.siteSettingsRepository.update(id,{stampData});
+    return {success:true};
+  }
+
   async get() {
     const settings = await this.getOrCreate();
     return this.toResponse(settings);

@@ -1,3 +1,4 @@
+import { PricingModule } from '../pricing/pricing.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProformaInvoicesService } from './proforma-invoices.service';
@@ -16,7 +17,7 @@ import { OrdersModule } from 'src/orders/orders.module';
       Pricing,
       Customer,
     ]),
-    OrdersModule,
+    PricingModule, OrdersModule,
   ],
   controllers: [ProformaInvoicesController],
   providers: [ProformaInvoicesService],

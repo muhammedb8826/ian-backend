@@ -2,7 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Get,
+  Get, Delete, Header,
   Patch,
   UploadedFile,
   UseInterceptors,
@@ -23,6 +23,28 @@ export class SiteSettingsController {
   @Get()
   get() {
     return this.siteSettingsService.get();
+  }
+
+  @Get('stamp')
+  @Header('Cache-Control','private, no-store')
+  @RequirePermissions('settings.manage','orders.read','proformas.read','purchases.read','jobs.deliver')
+  stamp() {
+    return this.siteSettingsService.stamp();
+  }
+
+  @Delete('stamp')
+  removeStamp() {
+    return this.siteSettingsService.setStamp(null);
+  }
+
+  @Patch('stamp')
+  @UseInterceptors(FileInterceptor('stamp', {limits:{fileSize:2*1024*1024}}))
+  uploadStamp(@UploadedFile() file?: Express.Multer.File) {
+    const bytes = file?.buffer;
+    const magic = bytes?.subarray(0,8).toString('hex');
+    const mime = magic === '89504e470d0a1a0a' ? 'png' : magic?.startsWith('ffd8ff') ? 'jpeg' : null;
+    if (!mime || !bytes) throw new BadRequestException('Choose a PNG or JPEG stamp up to 2 MB.');
+    return this.siteSettingsService.setStamp('data:image/'+mime+';base64,'+bytes.toString('base64'));
   }
 
   @Patch()

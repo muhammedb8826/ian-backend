@@ -1,3 +1,5 @@
+import { ForbiddenException } from '@nestjs/common';
+import { lineOverride, checkMargin, netShare } from '../pricing/line-margin';
 import { lineCost, allocatedSale } from '../reports/line-values';
 import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
@@ -172,7 +174,7 @@ export class OrdersService {
   }
 
   async finance(id:string,body:any,user:Staff){return this.dataSource.transaction('READ COMMITTED',m=>saveFinance(m,id,body,user))}
- async create(createOrderDto: CreateOrderDto,user:Staff,proformaId?:string) {
+ async create(createOrderDto: CreateOrderDto,user:Staff,proformaId?:string,marginExceptions:readonly boolean[] = []) {
  allow(user,'RECEPTION');
  if(!proformaId)throw new BadRequestException('Create and accept a proforma before converting it to an order.');
  const terms=Array.isArray(createOrderDto.paymentTerm)?createOrderDto.paymentTerm[0]:createOrderDto.paymentTerm;
@@ -301,7 +303,7 @@ export class OrdersService {
  await queryRunner.query("UPDATE proforma_invoices SET convertedOrderId=?,convertedAt=NOW(),status='Converted' WHERE id=?",[savedOrder.id,proformaId]);
 
       // Create order items with calculated totalCost and sales
-      const orderItems = await Promise.all(orderItemsWithResolvedComponents.map(async ({ item, resolvedComponents }) => {
+      const orderItems = await Promise.all(orderItemsWithResolvedComponents.map(async ({ item, resolvedComponents },index) => {
         const width = item.width ? parseFloat(item.width.toString()) : null;
         const height = item.height ? parseFloat(item.height.toString()) : null;
         const quantity = parseFloat((item.quantity || 0).toString());
@@ -343,9 +345,13 @@ export class OrdersService {
           }
         }
 
-        const totalCost = await this.pricingCosts.orderCost(queryRunner.manager,item,
+        // Conversion uses the locked, server-loaded proforma, including admin exceptions.
+        const costOverride = lineOverride(item.costOverride, user.roles, proformaId ? item.costOverride : null);
+        const totalCost = costOverride ?? await this.pricingCosts.orderCost(queryRunner.manager,item,
           resolvedComponents?.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
 
+        if (!marginExceptions[index])
+          checkMargin(user.roles,item.totalAmount,totalCost,netShare(createOrderDto.orderItems,createOrderDto.grandTotal,createOrderDto.tax));
         return this.orderItemsRepository.create({
           orderId: savedOrder.id,
           itemId: item.itemId,
@@ -368,7 +374,7 @@ export class OrdersService {
           unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
           baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          costCaptured: true,
+          costOverride, costCaptured: true,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
           // unitPrice so converted orders never land with zero revenue.
@@ -455,7 +461,7 @@ export class OrdersService {
 
     } catch (error) {
       if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
- if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
+ if(error instanceof ForbiddenException||error instanceof ConflictException||error instanceof BadRequestException)throw error;
       console.error('Error creating order:', error);
 
       if (error.code === 'ER_DUP_ENTRY') {
@@ -731,7 +737,9 @@ export class OrdersService {
 
       await requireSellableLines(queryRunner.manager, orderItems);
       // Upsert order items with calculated totalCost and sales
+      const share = netShare(orderItems,orderData.grandTotal,orderData.tax);
       for (const item of orderItems) {
+        if (!item.pricingId) throw new BadRequestException('Choose catalog pricing for every order line.');
         const width = item.width != null ? parseFloat(item.width.toString()) : null;
         const height = item.height != null ? parseFloat(item.height.toString()) : null;
         const quantity = parseFloat((item.quantity || 0).toString());
@@ -801,8 +809,10 @@ export class OrdersService {
           }
         }
 
-        const totalCost = await this.pricingCosts.orderCost(queryRunner.manager,item,
+        const costOverride = lineOverride(item.costOverride,user.roles,existingOrderItem?.costOverride);
+        const totalCost = costOverride ?? await this.pricingCosts.orderCost(queryRunner.manager,item,
           costComponents && costComponents.length > 0 ? componentsTotalCost : totalCostResult.totalCost || 0);
+        checkMargin(user.roles,item.totalAmount,totalCost,share);
         if (!approve && existingOrderItem && (Number(item.unitPrice)!==Number(existingOrderItem.unitPrice) || Number(item.totalAmount)!==Number(existingOrderItem.totalAmount)))
           throw new ConflictException('Only an admin or supervisor can override an order price');
 
@@ -829,7 +839,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            costCaptured: true,
+            costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -865,7 +875,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            costCaptured: true,
+            costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -941,7 +951,7 @@ export class OrdersService {
 
     } catch (error) {
       if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
- if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
+ if(error instanceof ForbiddenException||error instanceof ConflictException||error instanceof BadRequestException)throw error;
       
       if (error.code === 'ER_DUP_ENTRY') {
         throw new ConflictException('Database constraint violation occurred. Please check your data.');
@@ -1024,7 +1034,7 @@ export class OrdersService {
 
     } catch (error) {
       if(queryRunner.isTransactionActive)await queryRunner.rollbackTransaction();
- if(error instanceof ConflictException||error instanceof BadRequestException)throw error;
+ if(error instanceof ForbiddenException||error instanceof ConflictException||error instanceof BadRequestException)throw error;
       console.error('Error deleting order:', error);
       
       if (error instanceof NotFoundException) {

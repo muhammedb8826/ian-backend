@@ -8,6 +8,8 @@ import {
 
 @Entity('site_settings')
 export class SiteSettings {
+  @Column({type:'mediumtext',nullable:true,select:false})
+  stampData: string | null;
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
