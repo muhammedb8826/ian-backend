@@ -33,30 +33,56 @@ export function checkMargin(role: string, amount: unknown, cost: number, share: 
 }
 
 type CustomCosts = {
+  mergeStandardCost?:boolean;
   costOverride?: number | null;
-  costBreakdown?: {name:string;amount:number}[] | null;
+  costBreakdown?: {name:string;amount:number;quantity?:number;unitCost?:number}[] | null;
 };
 
 export function resolveCosts(line: CustomCosts, role:string, previous?:CustomCosts) {
+  const mergeStandardCost = line.mergeStandardCost === undefined ? previous?.mergeStandardCost ?? false : line.mergeStandardCost;
+  if (typeof mergeStandardCost !== 'boolean')
+    throw new BadRequestException('Choose a valid cost mode.');
+  if (role !== 'ADMIN' && mergeStandardCost !== (previous?.mergeStandardCost ?? false))
+    throw new ForbiddenException('Only an administrator can change the cost mode.');
   const entries = line.costBreakdown === undefined ? previous?.costBreakdown : line.costBreakdown;
   if (!entries) {
+    if (mergeStandardCost) throw new BadRequestException('Add custom costs to combine with the standard BOM.');
     if (role !== 'ADMIN' && previous?.costBreakdown)
       throw new ForbiddenException('Only an administrator can remove a cost breakdown.');
-    return {costBreakdown:null, costOverride:lineOverride(line.costOverride,role,previous?.costOverride)};
+    return {mergeStandardCost,costBreakdown:null, costOverride:lineOverride(line.costOverride,role,previous?.costOverride)};
   }
   if (!Array.isArray(entries) || !entries.length || entries.length > 100)
     throw new BadRequestException('Enter between 1 and 100 costs per line.');
   let cents = 0;
   const costBreakdown = entries.map(entry=>{
     const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
-    const amount = entry?.amount;
+    // Existing rows have only a description and a flat amount.
+    const legacy = entry?.quantity === undefined && entry?.unitCost === undefined;
+    const quantity = legacy ? 1 : entry?.quantity;
+    const unitCost = legacy ? entry?.amount : entry?.unitCost;
+    if (!(quantity > 0 && unitCost > 0) || !Number.isFinite(quantity) || !Number.isFinite(unitCost)
+        || Number(quantity.toFixed(4)) !== quantity || Number(unitCost.toFixed(2)) !== unitCost)
+      throw new BadRequestException('Enter a positive quantity (up to four decimals) and unit cost (up to two decimals).');
+    const scaled = Math.round(quantity * 10000) * Math.round(unitCost * 100);
+    if (!Number.isSafeInteger(scaled)) throw new BadRequestException('Cost is too large.');
+    const amount = Math.round(scaled / 10000) / 100;
     if (!name || name.length > 100 || !Number.isFinite(amount) || amount <= 0 || Number(amount.toFixed(2)) !== amount)
       throw new BadRequestException('Each cost needs a name and positive ETB amount with up to two decimal places.');
     cents += Math.round(amount * 100);
-    return {name,amount};
+    return legacy ? {name,amount} : {name,amount,quantity,unitCost};
   });
   if (!Number.isSafeInteger(cents)) throw new BadRequestException('Line cost is too large.');
   if (role !== 'ADMIN' && JSON.stringify(costBreakdown)!==JSON.stringify(previous?.costBreakdown))
     throw new ForbiddenException('Only an administrator can change the cost breakdown.');
-  return {costBreakdown,costOverride:lineOverride(cents/100,role,previous?.costOverride)};
+  return {mergeStandardCost,costBreakdown,costOverride:lineOverride(cents/100,role,previous?.costOverride)};
+}
+
+// Keep the custom subtotal separate so repeated saves never add the BOM twice.
+export async function effectiveLineCost(custom:number|null, merge:boolean, standard:()=>Promise<number>) {
+  if (custom != null && !merge) return custom;
+  const base = await standard();
+  if (!merge) return base;
+  if (!(base > 0) || !Number.isFinite(base))
+    throw new BadRequestException('Configure a standard cost before combining it with custom costs.');
+  return (Math.round(base*100) + Math.round(custom*100))/100;
 }

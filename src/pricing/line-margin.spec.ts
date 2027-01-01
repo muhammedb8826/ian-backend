@@ -1,5 +1,5 @@
 import {describe,it,expect} from '@jest/globals';
-import { resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
+import { effectiveLineCost, resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
 
 describe('Sales line margin', () => {
   it.each(['SUPERVISOR','RECEPTION'])('allows exactly 30 percent for %s',role=>{
@@ -32,4 +32,28 @@ it('replaces the generic amount with the itemized sum and preserves it on conver
   expect(()=>resolveCosts({costBreakdown:[{name:'Other',amount:52.27}]},'SUPERVISOR',saved)).toThrow();
   expect(()=>resolveCosts({costBreakdown:[{name:'Ink',amount:-2}]},'ADMIN')).toThrow();
   expect(resolveCosts({costBreakdown:null,costOverride:null},'ADMIN',saved).costOverride).toBeNull();
+});
+
+it('recomputes extended costs, rounds per component and ignores supplied totals',()=>{
+  const saved=resolveCosts({costBreakdown:[
+    {name:'Labor',quantity:2.5,unitCost:10.01,amount:1},
+    {name:'Ink',quantity:3,unitCost:5,amount:200}
+  ]},'ADMIN');
+  expect(saved.costOverride).toBe(40.03);
+  expect(saved.costBreakdown[0].amount).toBe(25.03);
+  expect(resolveCosts(saved,'RECEPTION',saved)).toEqual(saved);
+  for(const quantity of [0,-1,0.00001,Infinity])
+    expect(()=>resolveCosts({costBreakdown:[{name:'Labor',quantity,unitCost:15,amount:15}]},'ADMIN')).toThrow();
+});
+
+it('uses only the selected cost sources and preserves the custom subtotal',async()=>{
+  const standard=async()=>180;
+  expect(await effectiveLineCost(null,false,standard)).toBe(180);
+  expect(await effectiveLineCost(100,false,standard)).toBe(100);
+  const saved=resolveCosts({mergeStandardCost:true,costBreakdown:[{name:'Ink',amount:100}]},'ADMIN');
+  const converted=resolveCosts(saved,'RECEPTION',saved);
+  expect(await effectiveLineCost(converted.costOverride,converted.mergeStandardCost,standard)).toBe(280);
+  expect(converted.costOverride).toBe(100);
+  expect(()=>resolveCosts({...saved,mergeStandardCost:false},'SUPERVISOR',saved)).toThrow();
+  await expect(effectiveLineCost(100,true,async()=>0)).rejects.toThrow();
 });

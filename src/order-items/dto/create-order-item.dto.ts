@@ -6,7 +6,10 @@ export class CreateOrderItemDto {
   costOverride?: number | null;
 
   @IsOptional()
-  costBreakdown?: {name:string;amount:number}[] | null;
+  costBreakdown?: {name:string;amount:number;quantity?:number;unitCost?:number}[] | null;
+
+  @IsOptional()
+  mergeStandardCost?: boolean;
     id: string;
     orderId: string;
     itemId: string;

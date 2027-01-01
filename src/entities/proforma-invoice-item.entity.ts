@@ -21,7 +21,10 @@ export class ProformaInvoiceItem {
   costOverride: number | null;
 
   @Column({type:'simple-json',nullable:true})
-  costBreakdown?: {name:string;amount:number}[] | null;
+  costBreakdown?: {name:string;amount:number;quantity?:number;unitCost?:number}[] | null;
+
+  @Column({default:false})
+  mergeStandardCost?: boolean;
 
   @Column({default:false})
   marginException: boolean;
