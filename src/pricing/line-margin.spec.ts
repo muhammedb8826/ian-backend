@@ -1,5 +1,5 @@
 import {describe,it,expect} from '@jest/globals';
-import { effectiveLineCost, resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
+import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, lineOverride, netShare } from './line-margin';
 
 describe('Sales line margin', () => {
   it.each(['SUPERVISOR','RECEPTION'])('allows exactly 30 percent for %s',role=>{
@@ -56,4 +56,11 @@ it('uses only the selected cost sources and preserves the custom subtotal',async
   expect(converted.costOverride).toBe(100);
   expect(()=>resolveCosts({...saved,mergeStandardCost:false},'SUPERVISOR',saved)).toThrow();
   await expect(effectiveLineCost(100,true,async()=>0)).rejects.toThrow();
+});
+
+it('keeps a manual price distinct from a zero or fractional target margin',()=>{
+  expect(quoteMargin(null)).toBeNull();
+  expect(quoteMargin('0.00')).toBe(0);
+  expect(quoteMargin('32.45')).toBe(32.45);
+  for (const n of [-1,100,31.001,'abc']) expect(()=>quoteMargin(n)).toThrow();
 });

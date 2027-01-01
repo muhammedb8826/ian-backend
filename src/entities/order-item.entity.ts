@@ -20,6 +20,9 @@ export class OrderItems {
 
   @Column({default:false})
   mergeStandardCost?: boolean;
+
+  @Column({type:'decimal',precision:4,scale:2,nullable:true})
+  quoteMargin?: number | null;
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

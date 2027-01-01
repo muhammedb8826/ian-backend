@@ -10,6 +10,9 @@ export class CreateOrderItemDto {
 
   @IsOptional()
   mergeStandardCost?: boolean;
+
+  @IsOptional()
+  quoteMargin?: number | null;
     id: string;
     orderId: string;
     itemId: string;

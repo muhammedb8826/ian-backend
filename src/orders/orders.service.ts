@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
+import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
 import { lineCost, allocatedSale } from '../reports/line-values';
 import { requireSellableLines } from '../items/eligibility';
 import {checkCredit} from '../customers/credit';
@@ -374,7 +374,7 @@ export class OrdersService {
           unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
           baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
           totalCost,
-          mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+          quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
           // Prefer explicit quoted sales (proforma convert / price override)
           // over a live price-list recalculation. Fall back to totalAmount /
           // unitPrice so converted orders never land with zero revenue.
@@ -839,7 +839,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+            quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 
@@ -875,7 +875,7 @@ export class OrdersService {
             unit: stock?.unit ?? (totalCostResult.unit || Number(item.unit || 0)),
             baseUomId: stock?.baseUomId || totalCostResult.baseUomId || item.baseUomId || item.uomId,
             totalCost,
-            mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
+            quoteMargin: quoteMargin(item.quoteMargin), mergeStandardCost, costBreakdown, costOverride, costCaptured: true,
             sales: Number(item.totalAmount ?? salesResult.sales ?? 0),
           });
 

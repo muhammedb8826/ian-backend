@@ -32,6 +32,14 @@ export function checkMargin(role: string, amount: unknown, cost: number, share: 
   return below;
 }
 
+export function quoteMargin(value:unknown) {
+  if (value == null || value === '') return null;
+  const margin=Number(value);
+  if (!Number.isFinite(margin) || margin<0 || margin>=100 || Number(margin.toFixed(2))!==margin)
+    throw new BadRequestException('Enter a gross margin between 0 and 99.99%.');
+  return margin;
+}
+
 type CustomCosts = {
   mergeStandardCost?:boolean;
   costOverride?: number | null;

@@ -1,5 +1,5 @@
 import { PricingService } from '../pricing/pricing.service';
-import { effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
+import { quoteMargin, effectiveLineCost, resolveCosts, checkMargin, netShare } from '../pricing/line-margin';
 import { requireSellableLines } from '../items/eligibility';
 import {convertStock} from '../stock-conversion';
 import {ForbiddenException} from '@nestjs/common';
@@ -195,7 +195,7 @@ export class ProformaInvoicesService {
           await this.resolveLinePricing(item,role,share,old?.pricingId===item.pricingId ? old : undefined);
 
         return this.proformaItemRepository.create({
-          marginException, mergeStandardCost, costBreakdown, costOverride,
+          quoteMargin: quoteMargin(item.quoteMargin), marginException, mergeStandardCost, costBreakdown, costOverride,
           proformaInvoiceId: proformaId,
           itemId: item.itemId,
           serviceId: item.isNonStockService ? null : item.serviceId || null,
@@ -752,7 +752,7 @@ export class ProformaInvoicesService {
           // Preserve quoted unit price; revenue uses sales/totalAmount
           unitPrice: preservedUnit > 0 ? preservedUnit : lineAmount,
           sales: lineAmount,
-          mergeStandardCost: item.mergeStandardCost, costBreakdown: item.costBreakdown, costOverride: item.costOverride,
+          quoteMargin: item.quoteMargin, mergeStandardCost: item.mergeStandardCost, costBreakdown: item.costBreakdown, costOverride: item.costOverride,
           description: item.description,
           isDiscounted: item.isDiscounted,
           status: 'Received',

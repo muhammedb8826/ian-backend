@@ -26,6 +26,9 @@ export class ProformaInvoiceItem {
   @Column({default:false})
   mergeStandardCost?: boolean;
 
+  @Column({type:'decimal',precision:4,scale:2,nullable:true})
+  quoteMargin?: number | null;
+
   @Column({default:false})
   marginException: boolean;
   @PrimaryGeneratedColumn('uuid')
